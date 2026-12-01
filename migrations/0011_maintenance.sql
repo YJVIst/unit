@@ -1,0 +1,3 @@
+ALTER TABLE servers ADD COLUMN updater_version TEXT NOT NULL DEFAULT '', ADD COLUMN updater_arch TEXT NOT NULL DEFAULT '', ADD COLUMN updater_seen TIMESTAMPTZ;
+CREATE TABLE server_updates(id UUID PRIMARY KEY,server_id BIGINT NOT NULL REFERENCES servers(id),version TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('pending','running','succeeded','failed')),message TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),actor_id BIGINT NOT NULL REFERENCES users(id));
+CREATE UNIQUE INDEX server_updates_active ON server_updates(server_id) WHERE state IN('pending','running');

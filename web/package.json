@@ -1,0 +1,24 @@
+{
+  "name": "astriva-web",
+  "private": true,
+  "version": "0.14.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "format": "prettier --write src index.html",
+    "format:check": "prettier --check src index.html"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "prettier": "3.9.10",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0"
+  }
+}

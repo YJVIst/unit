@@ -1,0 +1,30 @@
+import fs from 'node:fs';import {createRequire} from 'node:module';
+const require=createRequire(new URL('../web/package.json',import.meta.url));const {chromium,expect}=require('@playwright/test');const f=JSON.parse(fs.readFileSync(process.argv[2]));if(!f.origin.startsWith('http://127.0.0.1:'))throw Error('Isolated fixture only');
+const browser=await chromium.launch({args:['--no-sandbox']});
+try {
+ const c=await browser.newContext({baseURL:f.origin});const login=await c.request.post('/api/login',{data:{email:f.email,password:f.password},headers:{Origin:f.origin,'X-Requested-With':'Astriva'}});expect(login.status()).toBe(200);const csrf=(await login.json()).csrf;
+ const api=async(path,method='GET',data)=>{const r=await c.request.fetch('/api'+path,{method,data,headers:{Origin:f.origin,'X-Requested-With':'Astriva','X-CSRF-Token':csrf}});expect(r.ok()).toBe(true);return r.json();};
+ const p=await c.newPage(), errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto('/admin/doh/firewall');
+ const geo=p.locator('.geo-database'), key=geo.getByLabel('MaxMind 许可密钥',{exact:true}), account=geo.getByLabel('MaxMind 账户 ID',{exact:true});
+ await expect(key).toHaveValue('');await expect(key).toHaveAttribute('type','password');await expect(geo.getByText(/已安装：MaxMind/)).toBeVisible();
+ const initialAccount=await account.inputValue();await account.fill('456');await expect(key).toHaveAttribute('required','');await expect(geo.getByRole('button',{name:'下载 / 更新免费地区库',exact:true})).toBeDisabled();await geo.getByRole('button',{name:'取消数据源修改',exact:true}).click();await expect(account).toHaveValue(initialAccount);
+ // Stale settings preserve edits and offer reload, without exposing the key.
+ const v=await api('/admin/subscription-access/geoip/settings');await api('/admin/subscription-access/geoip/settings','PUT',{provider:v.provider,account_id:v.account_id,version:v.version});await key.fill('fixture-replacement-key-123');await geo.getByRole('button',{name:'保存数据源',exact:true}).click();await expect(geo.getByText('配置已变化，请重新载入后重试',{exact:true})).toBeVisible();await expect(key).toHaveValue('fixture-replacement-key-123');await geo.getByRole('button',{name:'重新载入数据源',exact:true}).click();await expect(key).toHaveValue('');
+ const allow=p.getByLabel('客户端 UA 白名单',{exact:true});await allow.fill('keep-draft');
+ await p.route('**/api/admin/subscription-access/geoip/download',r=>r.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'模拟下载失败，旧库保留'})}));await geo.getByRole('button',{name:'下载 / 更新免费地区库',exact:true}).click();await expect(geo.getByText('模拟下载失败，旧库保留',{exact:true})).toBeVisible();await expect(allow).toHaveValue('keep-draft');await p.unroute('**/api/admin/subscription-access/geoip/download');
+ await p.route('**/api/admin/subscription-access/geoip/download',r=>r.fulfill({status:200,contentType:'application/json',body:'{"ok":true}'}));await geo.getByRole('button',{name:'下载 / 更新免费地区库',exact:true}).click();await expect(geo.getByText('地区数据库已更新',{exact:true})).toBeVisible();await expect(allow).toHaveValue('keep-draft');await p.unroute('**/api/admin/subscription-access/geoip/download');
+ // Updating the shared library preserves subscription drafts and must not mask another admin's save.
+ await p.goto('/admin/settings');await p.getByRole('tab',{name:'订阅管理',exact:true}).click();
+ const sub=p.locator('.subscription-access-card'), draft=sub.locator('textarea').first();await draft.fill('pending-subscription-client');
+ const base=await api('/admin/subscription-access');await api('/admin/subscription-access','PUT',{config:base.config,version:base.version});
+ await p.route('**/api/admin/subscription-access/geoip/download',r=>r.fulfill({status:200,contentType:'application/json',body:'{"ok":true}'}));
+ await sub.getByRole('button',{name:'下载 / 更新免费地区库',exact:true}).click();await expect(sub.getByText('地区数据库已更新',{exact:true})).toBeVisible();await expect(draft).toHaveValue('pending-subscription-client');
+ await sub.getByRole('button',{name:'保存订阅规则',exact:true}).click();await expect(sub.getByText('订阅访问规则已保存',{exact:true})).toBeVisible();expect((await api('/admin/subscription-access')).config.ua_allow).toEqual(['pending-subscription-client']);
+ await draft.fill('must-not-overwrite-other-tab');const another=await api('/admin/subscription-access');await api('/admin/subscription-access','PUT',{config:{...another.config,ua_allow:['other-admin']},version:another.version});
+ await sub.getByRole('button',{name:'下载 / 更新免费地区库',exact:true}).click();await expect(sub.getByText('订阅规则已在其他页面更改，请重新进入本页后再保存',{exact:true})).toBeVisible();await expect(draft).toHaveValue('must-not-overwrite-other-tab');
+ await sub.getByRole('button',{name:'保存订阅规则',exact:true}).click();await expect(sub.getByText('配置已变化，请刷新后重试',{exact:true})).toBeVisible();expect((await api('/admin/subscription-access')).config.ua_allow).toEqual(['other-admin']);await p.unroute('**/api/admin/subscription-access/geoip/download');
+ // Verify actual database-backed geographic evidence appears as plain text.
+ await p.goto('/admin/doh/alerts');await p.getByRole('row').filter({has:p.getByRole('cell',{name:'City evidence',exact:false})}).getByRole('button',{name:'证据详情',exact:true}).click();await expect(p.getByRole('dialog').locator('.doh-ip-details').filter({hasText:'中国 · CN'}).first()).toBeVisible();await p.getByRole('button',{name:'关闭详情',exact:true}).click();
+ for (const width of [1440,390,320]) {await p.setViewportSize({width,height:1000});for(const path of ['/admin/doh/firewall','/admin/doh/logs']) {await p.goto(path);await p.waitForLoadState('networkidle');expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);if(path.endsWith('firewall'))await expect(p.getByLabel('MaxMind 许可密钥',{exact:true})).toHaveValue('');await p.screenshot({path:f.output+'/maxmind-'+width+'-'+path.replaceAll('/','_')+'.png',fullPage:true});}}
+ expect(errors).toEqual([]);console.log('PASS MaxMind browser: masked key, account change validation, save conflict/reload, download failure/success preserves edits, city evidence and 1440/390/320 layouts');
+} finally {await browser.close();}

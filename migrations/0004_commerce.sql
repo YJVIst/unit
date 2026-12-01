@@ -1,0 +1,15 @@
+ALTER TABLE users ADD COLUMN balance_cents BIGINT NOT NULL DEFAULT 0 CHECK(balance_cents BETWEEN 0 AND 100000000000), ADD COLUMN inviter_id BIGINT REFERENCES users(id), ADD COLUMN device_limit INT CHECK(device_limit BETWEEN 0 AND 10000), ADD COLUMN edit_version BIGINT NOT NULL DEFAULT 1;
+ALTER TABLE plans ADD COLUMN device_limit INT NOT NULL DEFAULT 0 CHECK(device_limit BETWEEN 0 AND 10000), ADD COLUMN prices JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE nodes ADD COLUMN sort_order INT NOT NULL DEFAULT 0;
+UPDATE nodes SET sort_order=id;
+CREATE TABLE security_settings(id BOOLEAN PRIMARY KEY DEFAULT true CHECK(id),config JSONB NOT NULL DEFAULT '{}',version BIGINT NOT NULL DEFAULT 1);
+INSERT INTO security_settings(id) VALUES(true);
+CREATE TABLE email_codes(email TEXT PRIMARY KEY,code_hash BYTEA NOT NULL,expires_at TIMESTAMPTZ NOT NULL,attempts INT NOT NULL DEFAULT 0);
+CREATE TABLE invite_codes(code TEXT PRIMARY KEY,owner_id BIGINT NOT NULL REFERENCES users(id),used_by BIGINT UNIQUE REFERENCES users(id),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),used_at TIMESTAMPTZ);
+CREATE INDEX invite_owner ON invite_codes(owner_id);
+CREATE TABLE orders(id BIGSERIAL PRIMARY KEY,number TEXT NOT NULL UNIQUE,user_id BIGINT NOT NULL REFERENCES users(id),plan_id BIGINT NOT NULL REFERENCES plans(id),plan_name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('new','renew','change','reset')),cycle TEXT NOT NULL,amount_cents BIGINT NOT NULL CHECK(amount_cents>=0),status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN('pending','paid','cancelled')),quota_bytes BIGINT NOT NULL,months INT NOT NULL,inviter_id BIGINT REFERENCES users(id),commission_cents BIGINT NOT NULL DEFAULT 0 CHECK(commission_cents>=0),commission_status TEXT NOT NULL DEFAULT 'none' CHECK(commission_status IN('none','pending','credited','cancelled')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),paid_at TIMESTAMPTZ,idempotency UUID NOT NULL,UNIQUE(user_id,idempotency));
+CREATE INDEX orders_user ON orders(user_id,id DESC);
+CREATE TABLE balance_ledger(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL REFERENCES users(id),delta_cents BIGINT NOT NULL,balance_after BIGINT NOT NULL CHECK(balance_after>=0),kind TEXT NOT NULL,order_id BIGINT REFERENCES orders(id),actor_id BIGINT REFERENCES users(id),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(order_id,user_id,kind));
+CREATE TABLE online_devices(server_id BIGINT NOT NULL REFERENCES servers(id),user_id BIGINT NOT NULL REFERENCES users(id),ip INET NOT NULL,last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),admitted BOOLEAN NOT NULL DEFAULT false,PRIMARY KEY(server_id,user_id,ip));
+CREATE INDEX online_user ON online_devices(user_id,last_seen);
+CREATE TABLE install_tickets(token_hash BYTEA PRIMARY KEY,server_id BIGINT NOT NULL REFERENCES servers(id),agent_token_hash BYTEA NOT NULL,agent_config TEXT NOT NULL,expires_at TIMESTAMPTZ NOT NULL);

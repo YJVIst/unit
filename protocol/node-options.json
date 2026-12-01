@@ -1,0 +1,1910 @@
+{
+  "protocols": [
+    {
+      "id": "vmess",
+      "label": "VMess"
+    },
+    {
+      "id": "vless",
+      "label": "VLESS"
+    },
+    {
+      "id": "trojan",
+      "label": "Trojan"
+    },
+    {
+      "id": "hysteria",
+      "label": "Hysteria"
+    },
+    {
+      "id": "hysteria2",
+      "label": "Hysteria2"
+    },
+    {
+      "id": "tuic",
+      "label": "TUIC"
+    },
+    {
+      "id": "naive",
+      "label": "Naive"
+    },
+    {
+      "id": "socks",
+      "label": "SOCKS5"
+    },
+    {
+      "id": "http",
+      "label": "HTTP"
+    },
+    {
+      "id": "mixed",
+      "label": "Mixed"
+    },
+    {
+      "id": "snell",
+      "label": "Snell"
+    },
+    {
+      "id": "shadowtls",
+      "label": "ShadowTLS 3 + SS2022"
+    }
+  ],
+  "fields": [
+    {
+      "key": "transport",
+      "label": "传输方式",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "select",
+      "default": "tcp",
+      "options": [
+        "tcp",
+        "ws",
+        "http",
+        "grpc",
+        "httpupgrade",
+        "quic",
+        "xhttp",
+        "mkcp"
+      ]
+    },
+    {
+      "key": "transport_host",
+      "label": "传输 Host",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "text",
+      "default": "",
+      "when": {
+        "transport": [
+          "ws",
+          "http",
+          "httpupgrade",
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "transport_path",
+      "label": "传输路径",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "text",
+      "default": "/",
+      "when": {
+        "transport": [
+          "ws",
+          "http",
+          "httpupgrade",
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "transport_headers",
+      "label": "传输请求头（JSON 对象）",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "headers",
+      "default": {},
+      "when": {
+        "transport": [
+          "ws",
+          "http",
+          "httpupgrade",
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "http_method",
+      "label": "HTTP 方法",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "select",
+      "default": "PUT",
+      "options": [
+        "GET",
+        "POST",
+        "PUT"
+      ],
+      "when": {
+        "transport": [
+          "http"
+        ]
+      }
+    },
+    {
+      "key": "service_name",
+      "label": "gRPC 服务名",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "text",
+      "default": "proxy",
+      "when": {
+        "transport": [
+          "grpc"
+        ]
+      }
+    },
+    {
+      "key": "max_early_data",
+      "label": "WebSocket Early Data 字节数",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 65536,
+      "when": {
+        "transport": [
+          "ws"
+        ]
+      }
+    },
+    {
+      "key": "early_data_header_name",
+      "label": "Early Data 请求头名",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "text",
+      "default": "Sec-WebSocket-Protocol",
+      "when": {
+        "transport": [
+          "ws"
+        ]
+      }
+    },
+    {
+      "key": "transport_idle_timeout",
+      "label": "传输空闲超时（秒）",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 3600,
+      "when": {
+        "transport": [
+          "http",
+          "grpc"
+        ]
+      }
+    },
+    {
+      "key": "transport_ping_timeout",
+      "label": "传输探测超时（秒）",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 600,
+      "when": {
+        "transport": [
+          "http",
+          "grpc"
+        ]
+      }
+    },
+    {
+      "key": "permit_without_stream",
+      "label": "gRPC 无活动流时保活",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "bool",
+      "default": false,
+      "when": {
+        "transport": [
+          "grpc"
+        ]
+      }
+    },
+    {
+      "key": "flow",
+      "label": "VLESS Flow",
+      "protocols": [
+        "vless"
+      ],
+      "kind": "select",
+      "default": "",
+      "options": [
+        "",
+        "xtls-rprx-vision"
+      ]
+    },
+    {
+      "key": "security",
+      "label": "VMess 加密",
+      "protocols": [
+        "vmess"
+      ],
+      "kind": "select",
+      "default": "auto",
+      "options": [
+        "auto",
+        "aes-128-gcm",
+        "chacha20-poly1305",
+        "none",
+        "zero"
+      ]
+    },
+    {
+      "key": "alter_id",
+      "label": "VMess Alter ID",
+      "protocols": [
+        "vmess"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 65535
+    },
+    {
+      "key": "global_padding",
+      "label": "VMess 全局填充",
+      "protocols": [
+        "vmess"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "authenticated_length",
+      "label": "VMess 认证长度",
+      "protocols": [
+        "vmess"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "packet_encoding",
+      "label": "UDP 包编码",
+      "protocols": [
+        "vmess",
+        "vless"
+      ],
+      "kind": "select",
+      "default": "xudp",
+      "options": [
+        "",
+        "xudp",
+        "packetaddr"
+      ]
+    },
+    {
+      "key": "multiplex",
+      "label": "多路复用",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "multiplex_protocol",
+      "label": "复用协议",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "select",
+      "default": "h2mux",
+      "options": [
+        "h2mux",
+        "smux",
+        "yamux"
+      ],
+      "when": {
+        "multiplex": [
+          true
+        ]
+      }
+    },
+    {
+      "key": "multiplex_padding",
+      "label": "复用填充",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "bool",
+      "default": false,
+      "when": {
+        "multiplex": [
+          true
+        ]
+      }
+    },
+    {
+      "key": "multiplex_connections",
+      "label": "最大复用连接数",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "kind": "number",
+      "default": 4,
+      "min": 1,
+      "max": 128,
+      "when": {
+        "multiplex": [
+          true
+        ]
+      }
+    },
+    {
+      "key": "up_mbps",
+      "label": "上行带宽 Mbps",
+      "protocols": [
+        "hysteria",
+        "hysteria2"
+      ],
+      "kind": "number",
+      "default": 100,
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "key": "down_mbps",
+      "label": "下行带宽 Mbps",
+      "protocols": [
+        "hysteria",
+        "hysteria2"
+      ],
+      "kind": "number",
+      "default": 100,
+      "min": 0,
+      "max": 100000
+    },
+    {
+      "key": "obfs",
+      "label": "混淆",
+      "protocols": [
+        "hysteria2"
+      ],
+      "kind": "select",
+      "default": "none",
+      "options": [
+        "none",
+        "salamander",
+        "gecko"
+      ]
+    },
+    {
+      "key": "obfs_password",
+      "label": "混淆密码",
+      "protocols": [
+        "hysteria",
+        "hysteria2"
+      ],
+      "kind": "secret",
+      "default": "",
+      "secret": true
+    },
+    {
+      "key": "gecko_min_packet_size",
+      "label": "Gecko 最小包长",
+      "protocols": [
+        "hysteria2"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 2048,
+      "when": {
+        "obfs": [
+          "gecko"
+        ]
+      }
+    },
+    {
+      "key": "gecko_max_packet_size",
+      "label": "Gecko 最大包长",
+      "protocols": [
+        "hysteria2"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 2048,
+      "when": {
+        "obfs": [
+          "gecko"
+        ]
+      }
+    },
+    {
+      "key": "ignore_client_bandwidth",
+      "label": "忽略客户端带宽声明",
+      "protocols": [
+        "hysteria2"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "bbr_profile",
+      "label": "QUIC BBR 配置",
+      "protocols": [
+        "hysteria2"
+      ],
+      "kind": "select",
+      "default": "standard",
+      "options": [
+        "standard",
+        "conservative",
+        "aggressive"
+      ]
+    },
+    {
+      "key": "masquerade_content",
+      "label": "未认证访问响应内容",
+      "protocols": [
+        "hysteria2"
+      ],
+      "kind": "text",
+      "default": "Not Found"
+    },
+    {
+      "key": "masquerade_status",
+      "label": "未认证访问 HTTP 状态",
+      "protocols": [
+        "hysteria2"
+      ],
+      "kind": "number",
+      "default": 404,
+      "min": 200,
+      "max": 599
+    },
+    {
+      "key": "congestion_control",
+      "label": "拥塞控制",
+      "protocols": [
+        "tuic"
+      ],
+      "kind": "select",
+      "default": "cubic",
+      "options": [
+        "cubic",
+        "new_reno",
+        "bbr"
+      ]
+    },
+    {
+      "key": "udp_relay_mode",
+      "label": "UDP 中继模式",
+      "protocols": [
+        "tuic"
+      ],
+      "kind": "select",
+      "default": "native",
+      "options": [
+        "native",
+        "quic"
+      ],
+      "when": {
+        "udp_over_stream": [
+          false
+        ]
+      }
+    },
+    {
+      "key": "udp_over_stream",
+      "label": "UDP over stream",
+      "protocols": [
+        "tuic"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "zero_rtt_handshake",
+      "label": "0-RTT 握手",
+      "protocols": [
+        "tuic"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "heartbeat",
+      "label": "心跳间隔（秒）",
+      "protocols": [
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 10,
+      "min": 1,
+      "max": 300
+    },
+    {
+      "key": "auth_timeout",
+      "label": "认证超时（秒）",
+      "protocols": [
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 3,
+      "min": 1,
+      "max": 30
+    },
+    {
+      "key": "idle_timeout",
+      "label": "QUIC 空闲超时（秒）",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 600
+    },
+    {
+      "key": "keep_alive_period",
+      "label": "QUIC 保活间隔（秒）",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 300
+    },
+    {
+      "key": "stream_receive_window",
+      "label": "单流接收窗口（字节，0 为内核默认）",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 67108864
+    },
+    {
+      "key": "connection_receive_window",
+      "label": "连接接收窗口（字节，0 为内核默认）",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 268435456
+    },
+    {
+      "key": "max_concurrent_streams",
+      "label": "连接并发流上限（0 为内核默认）",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 65536
+    },
+    {
+      "key": "initial_packet_size",
+      "label": "初始 QUIC 包长（0 为内核默认）",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic"
+      ],
+      "kind": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1452
+    },
+    {
+      "key": "disable_path_mtu_discovery",
+      "label": "禁用路径 MTU 探测",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "network",
+      "label": "代理网络",
+      "protocols": [
+        "hysteria",
+        "hysteria2",
+        "tuic",
+        "socks",
+        "snell"
+      ],
+      "kind": "select",
+      "default": "tcp,udp",
+      "options": [
+        "tcp,udp",
+        "tcp",
+        "udp"
+      ]
+    },
+    {
+      "key": "naive_quic",
+      "label": "Naive 使用 HTTP/3",
+      "protocols": [
+        "naive"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "naive_congestion_control",
+      "label": "Naive QUIC 拥塞控制",
+      "protocols": [
+        "naive"
+      ],
+      "kind": "select",
+      "default": "bbr",
+      "options": [
+        "bbr",
+        "cubic",
+        "reno"
+      ]
+    },
+    {
+      "key": "snell_version",
+      "label": "Snell 服务端版本",
+      "protocols": [
+        "snell"
+      ],
+      "kind": "select",
+      "default": "6",
+      "options": [
+        "5",
+        "6"
+      ]
+    },
+    {
+      "key": "snell_mode",
+      "label": "Snell 6 模式",
+      "protocols": [
+        "snell"
+      ],
+      "kind": "select",
+      "default": "default",
+      "options": [
+        "default",
+        "unshaped",
+        "unsafe-raw"
+      ],
+      "when": {
+        "snell_version": [
+          "6"
+        ]
+      }
+    },
+    {
+      "key": "snell_obfs",
+      "label": "Snell 5 伪装",
+      "protocols": [
+        "snell"
+      ],
+      "kind": "select",
+      "default": "none",
+      "options": [
+        "none",
+        "http",
+        "tls"
+      ],
+      "when": {
+        "snell_version": [
+          "5"
+        ]
+      }
+    },
+    {
+      "key": "snell_host",
+      "label": "Snell 伪装 Host",
+      "protocols": [
+        "snell"
+      ],
+      "kind": "text",
+      "default": "",
+      "when": {
+        "snell_version": [
+          "5"
+        ]
+      }
+    },
+    {
+      "key": "psk",
+      "label": "Snell PSK（留空自动生成）",
+      "protocols": [
+        "snell"
+      ],
+      "kind": "secret",
+      "default": "",
+      "secret": true
+    },
+    {
+      "key": "handshake_server",
+      "label": "握手目标域名",
+      "protocols": [
+        "shadowtls"
+      ],
+      "kind": "text",
+      "default": "www.cloudflare.com"
+    },
+    {
+      "key": "handshake_port",
+      "label": "握手目标端口",
+      "protocols": [
+        "shadowtls"
+      ],
+      "kind": "number",
+      "default": 443,
+      "min": 1,
+      "max": 65535
+    },
+    {
+      "key": "strict_mode",
+      "label": "ShadowTLS 严格模式",
+      "protocols": [
+        "shadowtls"
+      ],
+      "kind": "bool",
+      "default": true
+    },
+    {
+      "key": "inner_method",
+      "label": "内层 SS2022 算法",
+      "protocols": [
+        "shadowtls"
+      ],
+      "kind": "select",
+      "default": "2022-blake3-aes-128-gcm",
+      "options": [
+        "2022-blake3-aes-128-gcm",
+        "2022-blake3-aes-256-gcm"
+      ]
+    },
+    {
+      "key": "inner_key",
+      "label": "内层服务器密钥",
+      "protocols": [
+        "shadowtls"
+      ],
+      "kind": "secret",
+      "default": "",
+      "secret": true,
+      "internal": true
+    },
+    {
+      "key": "alpn",
+      "label": "TLS ALPN（逗号分隔）",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan",
+        "hysteria",
+        "hysteria2",
+        "tuic",
+        "naive",
+        "http",
+        "mixed"
+      ],
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "tls_min",
+      "label": "最低 TLS 版本",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan",
+        "hysteria",
+        "hysteria2",
+        "tuic",
+        "naive",
+        "http",
+        "mixed"
+      ],
+      "kind": "select",
+      "default": "",
+      "options": [
+        "",
+        "1.2",
+        "1.3"
+      ]
+    },
+    {
+      "key": "tls_max",
+      "label": "最高 TLS 版本",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan",
+        "hysteria",
+        "hysteria2",
+        "tuic",
+        "naive",
+        "http",
+        "mixed"
+      ],
+      "kind": "select",
+      "default": "",
+      "options": [
+        "",
+        "1.2",
+        "1.3"
+      ]
+    },
+    {
+      "key": "tls_handshake_timeout",
+      "label": "TLS 握手超时（秒）",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan",
+        "hysteria",
+        "hysteria2",
+        "tuic",
+        "naive",
+        "http",
+        "mixed"
+      ],
+      "kind": "number",
+      "default": 10,
+      "min": 1,
+      "max": 60
+    },
+    {
+      "key": "reality_server",
+      "label": "REALITY 握手域名",
+      "protocols": [
+        "vless",
+        "trojan"
+      ],
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "reality_port",
+      "label": "REALITY 握手端口",
+      "protocols": [
+        "vless",
+        "trojan"
+      ],
+      "kind": "number",
+      "default": 443,
+      "min": 1,
+      "max": 65535
+    },
+    {
+      "key": "reality_private_key",
+      "label": "REALITY 私钥（留空自动生成）",
+      "protocols": [
+        "vless",
+        "trojan"
+      ],
+      "kind": "secret",
+      "default": "",
+      "secret": true
+    },
+    {
+      "key": "reality_public_key",
+      "label": "REALITY 公钥",
+      "protocols": [
+        "vless",
+        "trojan"
+      ],
+      "kind": "text",
+      "default": "",
+      "internal": true
+    },
+    {
+      "key": "reality_short_id",
+      "label": "REALITY Short ID（留空自动生成）",
+      "protocols": [
+        "vless",
+        "trojan"
+      ],
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "reality_max_time_difference",
+      "label": "REALITY 最大时间差（秒，0 不限制）",
+      "protocols": [
+        "vless",
+        "trojan"
+      ],
+      "kind": "number",
+      "default": 60,
+      "min": 0,
+      "max": 600
+    },
+    {
+      "key": "fingerprint",
+      "label": "客户端 TLS 指纹",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan",
+        "shadowtls"
+      ],
+      "kind": "select",
+      "default": "chrome",
+      "options": [
+        "chrome",
+        "firefox",
+        "safari",
+        "ios",
+        "android",
+        "edge",
+        "random"
+      ]
+    },
+    {
+      "key": "udp_over_tcp",
+      "label": "UDP over TCP",
+      "protocols": [
+        "naive",
+        "socks"
+      ],
+      "kind": "bool",
+      "default": false
+    },
+    {
+      "key": "udp_over_tcp_version",
+      "label": "UDP over TCP 版本",
+      "protocols": [
+        "naive",
+        "socks"
+      ],
+      "kind": "select",
+      "default": "2",
+      "options": [
+        "1",
+        "2"
+      ],
+      "when": {
+        "udp_over_tcp": [
+          true
+        ]
+      }
+    },
+    {
+      "key": "xhttp_mode",
+      "label": "XHTTP 模式",
+      "kind": "select",
+      "default": "auto",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "auto",
+        "packet-up",
+        "stream-up",
+        "stream-one"
+      ]
+    },
+    {
+      "key": "xhttp_padding",
+      "label": "填充字节范围",
+      "kind": "range",
+      "default": "100-1000",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 1,
+      "max": 8192
+    },
+    {
+      "key": "xhttp_padding_obfs",
+      "label": "混淆填充",
+      "kind": "bool",
+      "default": false,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_padding_key",
+      "label": "填充参数名",
+      "kind": "text",
+      "default": "x_padding",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_padding_header",
+      "label": "填充请求头",
+      "kind": "text",
+      "default": "X-Padding",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_padding_placement",
+      "label": "填充位置",
+      "kind": "select",
+      "default": "queryInHeader",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "queryInHeader",
+        "cookie",
+        "header",
+        "query"
+      ]
+    },
+    {
+      "key": "xhttp_padding_method",
+      "label": "填充方法",
+      "kind": "select",
+      "default": "repeat-x",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "repeat-x",
+        "tokenish"
+      ]
+    },
+    {
+      "key": "xhttp_method",
+      "label": "上传 HTTP 方法",
+      "kind": "select",
+      "default": "POST",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "POST",
+        "GET",
+        "PUT",
+        "PATCH"
+      ]
+    },
+    {
+      "key": "xhttp_session_placement",
+      "label": "会话 ID位置",
+      "kind": "select",
+      "default": "path",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "path",
+        "cookie",
+        "header",
+        "query"
+      ]
+    },
+    {
+      "key": "xhttp_session_key",
+      "label": "会话 ID参数名",
+      "kind": "text",
+      "default": "",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_sequence_placement",
+      "label": "序号位置",
+      "kind": "select",
+      "default": "path",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "path",
+        "cookie",
+        "header",
+        "query"
+      ]
+    },
+    {
+      "key": "xhttp_sequence_key",
+      "label": "序号参数名",
+      "kind": "text",
+      "default": "",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_session_table",
+      "label": "会话 ID 字符表",
+      "kind": "select",
+      "default": "",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "",
+        "ALPHABET",
+        "Alphabet",
+        "BASE36",
+        "Base62",
+        "HEX",
+        "alphabet",
+        "base36",
+        "hex",
+        "number"
+      ]
+    },
+    {
+      "key": "xhttp_session_length",
+      "label": "会话 ID 长度范围",
+      "kind": "range",
+      "default": "16-32",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 8,
+      "max": 128
+    },
+    {
+      "key": "xhttp_data_placement",
+      "label": "上传数据位置",
+      "kind": "select",
+      "default": "auto",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "options": [
+        "auto",
+        "body",
+        "cookie",
+        "header"
+      ]
+    },
+    {
+      "key": "xhttp_data_key",
+      "label": "上传数据参数名",
+      "kind": "text",
+      "default": "",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_chunk_size",
+      "label": "上传分块大小范围",
+      "kind": "range",
+      "default": "2048-4096",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 128,
+      "max": 65536
+    },
+    {
+      "key": "xhttp_no_grpc_header",
+      "label": "不发送 gRPC 标头",
+      "kind": "bool",
+      "default": false,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_no_sse_header",
+      "label": "不发送 SSE 标头",
+      "kind": "bool",
+      "default": false,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      }
+    },
+    {
+      "key": "xhttp_post_bytes",
+      "label": "单次上传字节（0 自动适配）",
+      "kind": "range",
+      "default": "0",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 8388608
+    },
+    {
+      "key": "xhttp_post_interval",
+      "label": "POST 间隔范围（毫秒）",
+      "kind": "range",
+      "default": "30",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 60000
+    },
+    {
+      "key": "xhttp_buffered_posts",
+      "label": "最多缓存 POST 数",
+      "kind": "number",
+      "default": 30,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 1,
+      "max": 256
+    },
+    {
+      "key": "xhttp_stream_secs",
+      "label": "上传流存活范围（秒）",
+      "kind": "range",
+      "default": "20-80",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 1,
+      "max": 3600
+    },
+    {
+      "key": "xhttp_max_header_bytes",
+      "label": "服务端请求头上限（字节，0 默认）",
+      "kind": "number",
+      "default": 0,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 1048576
+    },
+    {
+      "key": "xhttp_xmux_max_concurrency",
+      "label": "Xmux 连接并发请求范围",
+      "kind": "range",
+      "default": "16-32",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 1024
+    },
+    {
+      "key": "xhttp_xmux_max_connections",
+      "label": "Xmux 连接数量范围（0 自动）",
+      "kind": "range",
+      "default": "0",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 1024
+    },
+    {
+      "key": "xhttp_xmux_reuse_times",
+      "label": "Xmux 连接复用次数范围（0 不限）",
+      "kind": "range",
+      "default": "0",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 1000000
+    },
+    {
+      "key": "xhttp_xmux_request_times",
+      "label": "Xmux 请求次数范围",
+      "kind": "range",
+      "default": "600-900",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 1000000
+    },
+    {
+      "key": "xhttp_xmux_reusable_secs",
+      "label": "Xmux 复用存活范围（秒）",
+      "kind": "range",
+      "default": "1800-3000",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 86400
+    },
+    {
+      "key": "xhttp_keepalive",
+      "label": "Xmux 保活间隔（秒）",
+      "kind": "number",
+      "default": 0,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "when": {
+        "transport": [
+          "xhttp"
+        ]
+      },
+      "min": 0,
+      "max": 3600
+    },
+    {
+      "key": "kcp_mtu",
+      "label": "mKCP MTU",
+      "kind": "number",
+      "default": 1350,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "min": 576,
+      "max": 1460,
+      "when": {
+        "transport": [
+          "mkcp"
+        ]
+      }
+    },
+    {
+      "key": "kcp_tti",
+      "label": "mKCP 发送间隔（毫秒）",
+      "kind": "number",
+      "default": 50,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "min": 10,
+      "max": 1000,
+      "when": {
+        "transport": [
+          "mkcp"
+        ]
+      }
+    },
+    {
+      "key": "kcp_up",
+      "label": "mKCP 上传容量（MB/s）",
+      "kind": "number",
+      "default": 5,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "min": 0,
+      "max": 10000,
+      "when": {
+        "transport": [
+          "mkcp"
+        ]
+      }
+    },
+    {
+      "key": "kcp_down",
+      "label": "mKCP 下载容量（MB/s）",
+      "kind": "number",
+      "default": 20,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "min": 0,
+      "max": 10000,
+      "when": {
+        "transport": [
+          "mkcp"
+        ]
+      }
+    },
+    {
+      "key": "kcp_cwnd",
+      "label": "mKCP 拥塞窗口倍率",
+      "kind": "number",
+      "default": 1,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "min": 1,
+      "max": 100,
+      "when": {
+        "transport": [
+          "mkcp"
+        ]
+      }
+    },
+    {
+      "key": "kcp_window",
+      "label": "mKCP 最大发送窗口（字节）",
+      "kind": "number",
+      "default": 2097152,
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "min": 1460,
+      "max": 67108864,
+      "when": {
+        "transport": [
+          "mkcp"
+        ]
+      }
+    },
+    {
+      "key": "kcp_mask",
+      "label": "mKCP FinalMask",
+      "kind": "select",
+      "default": "none",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "options": [
+        "none",
+        "mkcp-legacy",
+        "salamander"
+      ],
+      "when": {
+        "transport": [
+          "mkcp"
+        ]
+      }
+    },
+    {
+      "key": "kcp_header",
+      "label": "旧版包头",
+      "kind": "select",
+      "default": "",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "options": [
+        "",
+        "dns",
+        "dtls",
+        "srtp",
+        "utp",
+        "wechat",
+        "wireguard"
+      ],
+      "when": {
+        "transport": [
+          "mkcp"
+        ],
+        "kcp_mask": [
+          "mkcp-legacy"
+        ]
+      }
+    },
+    {
+      "key": "kcp_secret",
+      "label": "混淆密钥",
+      "kind": "secret",
+      "default": "",
+      "protocols": [
+        "vmess",
+        "vless",
+        "trojan"
+      ],
+      "secret": true,
+      "when": {
+        "transport": [
+          "mkcp"
+        ],
+        "kcp_mask": [
+          "mkcp-legacy",
+          "salamander"
+        ]
+      }
+    },
+    {
+      "key": "vless_auth",
+      "label": "VLESS Encryption 认证",
+      "kind": "select",
+      "default": "none",
+      "protocols": [
+        "vless"
+      ],
+      "options": [
+        "none",
+        "x25519",
+        "mlkem768"
+      ]
+    },
+    {
+      "key": "vless_appearance",
+      "label": "VLESS 流量外观",
+      "kind": "select",
+      "default": "native",
+      "protocols": [
+        "vless"
+      ],
+      "options": [
+        "native",
+        "xorpub",
+        "random"
+      ],
+      "when": {
+        "vless_auth": [
+          "x25519",
+          "mlkem768"
+        ]
+      }
+    },
+    {
+      "key": "vless_resumption",
+      "label": "VLESS 会话恢复",
+      "kind": "select",
+      "default": "0rtt",
+      "protocols": [
+        "vless"
+      ],
+      "options": [
+        "0rtt",
+        "1rtt"
+      ],
+      "when": {
+        "vless_auth": [
+          "x25519",
+          "mlkem768"
+        ]
+      }
+    },
+    {
+      "key": "vless_ticket",
+      "label": "恢复票据有效期范围（秒）",
+      "kind": "range",
+      "default": "300-600",
+      "protocols": [
+        "vless"
+      ],
+      "min": 1,
+      "max": 86400,
+      "when": {
+        "vless_auth": [
+          "x25519",
+          "mlkem768"
+        ]
+      }
+    },
+    {
+      "key": "vless_server_padding",
+      "label": "服务端填充",
+      "kind": "text",
+      "default": "",
+      "protocols": [
+        "vless"
+      ],
+      "when": {
+        "vless_auth": [
+          "x25519",
+          "mlkem768"
+        ]
+      }
+    },
+    {
+      "key": "vless_client_padding",
+      "label": "客户端填充",
+      "kind": "text",
+      "default": "",
+      "protocols": [
+        "vless"
+      ],
+      "when": {
+        "vless_auth": [
+          "x25519",
+          "mlkem768"
+        ]
+      }
+    },
+    {
+      "key": "vless_private",
+      "label": "VLESS 认证私钥 / Seed",
+      "kind": "secret",
+      "default": "",
+      "protocols": [
+        "vless"
+      ],
+      "secret": true,
+      "when": {
+        "vless_auth": [
+          "x25519",
+          "mlkem768"
+        ]
+      }
+    },
+    {
+      "key": "vless_public",
+      "label": "VLESS 认证公钥",
+      "kind": "text",
+      "default": "",
+      "protocols": [
+        "vless"
+      ],
+      "internal": true
+    }
+  ]
+}

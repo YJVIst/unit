@@ -2,6 +2,14 @@
 use crate::{Api, bad, private_doh};
 use serde_json::{Value, json};
 
+// Xray reads these categories from the client's geosite.dat and geoip.dat assets.
+pub(crate) fn direct_rules(direct: &str) -> [Value; 2] {
+    [
+        json!({"type":"field","domain":["full:localhost","domain:local","domain:lan","domain:cn","geosite:cn"],"outboundTag":direct}),
+        json!({"type":"field","ip":["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","::1/128","fc00::/7","fe80::/10","geoip:cn"],"outboundTag":direct}),
+    ]
+}
+
 pub fn config(mut proxy: Value, name: &str, doh: Option<&private_doh::Profile>) -> Api<Value> {
     // 2.3.13 reads display metadata from flat settings.address/settings.port.
     // Its bundled Xray accepts these native settings; legacy servers/vnext lose metadata.
@@ -49,6 +57,7 @@ pub fn config(mut proxy: Value, name: &str, doh: Option<&private_doh::Profile>) 
             {"type":"field","inboundTag":["socks","tun"],"port":"53","outboundTag":"dns-out"}
         ]}
     });
+    value["routing"]["rules"].as_array_mut().unwrap().extend(direct_rules("direct"));
     if let Some(doh) = doh {
         // Apply per-user private DNS to the proxy only, retaining TLS and MPTCP settings.
         private_doh::configure_json(&mut value, "xray", "direct", doh)?;

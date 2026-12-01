@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "astriva"
-version = "0.24.8"
+version = "0.24.9"
 dependencies = [
  "aes-gcm",
  "anyhow",

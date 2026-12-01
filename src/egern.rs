@@ -73,6 +73,9 @@ pub fn profile(
             {"ip_cidr":{"match":"192.168.0.0/16","policy":"DIRECT","no_resolve":true}},
             {"ip_cidr6":{"match":"::1/128","policy":"DIRECT","no_resolve":true}},
             {"ip_cidr6":{"match":"fc00::/7","policy":"DIRECT","no_resolve":true}},
-            {"domain_suffix":{"match":"cn","policy":"DIRECT"}}, {"default":{"policy":proxy}}]
+            {"domain_suffix":{"match":"cn","policy":"DIRECT"}},
+            {"rule_set":{"match":"https://cdn.jsdelivr.net/gh/Repcz/Tool@X/Egern/Rules/ChinaDomain.yaml","policy":"DIRECT","update_interval":86400}},
+            {"rule_set":{"match":"https://cdn.jsdelivr.net/gh/Repcz/Tool@X/Egern/Rules/ChinaIP.yaml","policy":"DIRECT","no_resolve":true,"update_interval":86400}},
+            {"default":{"policy":proxy}}]
     }))
 }

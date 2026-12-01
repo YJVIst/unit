@@ -84,8 +84,9 @@ pub struct Usage {
     pub upload: i64,
     pub download: i64,
 }
+// Agents may advertise additional core versions. Required fields and each usage record
+// are still validated before a heartbeat can update server or accounting state.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Heartbeat {
     #[serde(default)]
     pub doh_capable: bool,
@@ -163,4 +164,26 @@ pub struct NetworkInventory {
 pub struct InterfaceAddress {
     pub name: String,
     pub addresses: Vec<String>,
+}
+
+#[cfg(test)]
+mod heartbeat_tests {
+    use super::Heartbeat;
+    use serde_json::json;
+
+    #[test]
+    fn optional_agent_metadata_does_not_change_usage_validation() {
+        let mut packet = json!({
+            "version":"1", "core_version":"1", "another_core_version":"2",
+            "revision":"abc", "running":true, "error":"",
+            "usage":[{"run_id":"sample","grant_id":1,"upload":2,"download":3}]
+        });
+        let parsed: Heartbeat = serde_json::from_value(packet.clone()).unwrap();
+        assert_eq!(parsed.usage[0].download, 3);
+        assert!(serde_json::to_value(parsed).unwrap().get("another_core_version").is_none());
+        packet["usage"][0]["unexpected_counter"] = json!(1);
+        assert!(serde_json::from_value::<Heartbeat>(packet.clone()).is_err());
+        packet.as_object_mut().unwrap().remove("usage");
+        assert!(serde_json::from_value::<Heartbeat>(packet).is_err());
+    }
 }

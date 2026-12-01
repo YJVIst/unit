@@ -28,6 +28,23 @@ try {
    await page.getByRole('navigation').getByRole('link',{name:'常见问题'}).click();
    await expect(page.getByRole('button',{name:'展开导航'})).toHaveAttribute('aria-expanded','false');
   }
+  const plans=page.getByRole('region',{name:'套餐与价格'});
+  await expect(plans.getByRole('article')).toHaveCount(2);
+  const standard=plans.getByRole('article').filter({hasText:'标准套餐'});
+  await expect(standard.locator('.landing-plan-description')).toHaveText('首行说明\n第二行说明');
+  expect(await standard.locator('.landing-plan-description').evaluate(e=>getComputedStyle(e).whiteSpace)).toBe('pre-wrap');
+  for(const [label,amount] of [['月付','¥12.99'],['年付','¥99.00'],['一次性','¥0.00'],['重置流量（每次）','¥2.50']]){
+   await expect(standard.getByText(label,{exact:true}).locator('..')).toContainText(amount);
+  }
+  await expect(standard.getByText('季付',{exact:true})).toHaveCount(0);
+  const rows=standard.locator('.landing-plan-pricing dl').first().locator(':scope > div');
+  const bounds=await rows.evaluateAll(es=>es.map(e=>e.getBoundingClientRect().toJSON()));
+  expect(bounds.every((r,i)=>i===0||r.top>=bounds[i-1].bottom-1)).toBe(true);
+  await expect(plans.getByText('暂未开放新购')).toBeVisible();
+  if(width<761)await page.getByRole('button',{name:'展开导航'}).click();
+  await page.getByRole('navigation').getByRole('link',{name:'套餐与价格'}).click();
+  await expect(page).toHaveURL(/#plans$/);
+  expect(await plans.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
   const question=page.locator('summary').first();await question.click();
   await expect(page.locator('details').first()).toHaveAttribute('open','');
   await question.click();await page.evaluate(()=>scrollTo(0,0));
@@ -38,6 +55,18 @@ try {
   expect(errors).toEqual([]);results.push({width,overflow:false,scriptErrors:0});await context.close();
  }
  console.log('PASS homepage at 1440/1024/768/390/320px; mobile navigation, FAQ, registration entry and reduced motion');
+ const guest=await browser.newContext({reducedMotion:'reduce'}),pricing=await guest.newPage();
+ await pricing.route('**/api/public/plans',route=>route.fulfill({status:503,json:{error:'unavailable'}}),{times:1});
+ await pricing.goto(f.origin+'/#plans');
+ await pricing.getByRole('button',{name:'重试'}).click();
+ await expect(pricing.locator('#plans article')).toHaveCount(2);
+ await expect(pricing.getByRole('heading',{name:'套餐与价格'})).toBeInViewport();
+ await pricing.goto(f.origin+'/');
+ await pricing.route('**/api/public/plans',route=>route.fulfill({json:{items:[]}}));
+ await pricing.reload({waitUntil:'networkidle'});
+ await expect(pricing.locator('#plans, .landing-nav a[href="#plans"]')).toHaveCount(0);
+ await guest.close();
+ console.log('PASS guest pricing deep link, retry, and empty catalog');
  const context=await browser.newContext({viewport:{width:1440,height:960}}),p=await context.newPage();
  await p.goto(f.origin+'/');await expect(p.getByRole('heading',{level:1})).toContainText('让连接发生');
  expect(await p.locator('.landing-satellite').evaluate(e=>getComputedStyle(e).animationPlayState)).toBe('running');

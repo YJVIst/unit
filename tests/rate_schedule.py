@@ -26,7 +26,7 @@ try:
     passed('invalid/overlapping schedules and incompatible agents rejected without changing nodes')
     grant=a.call('/admin/grants','POST',dict(user_id=uid,plan_id=plan))[0]['id'];url=u.call('/subscription')[0]['url']
     a.call('/agent/config',headers=headers)
-    outs=getsub(url,'xray')['outbounds'];assert len(outs)==2
+    outs=[o for o in getsub(url,'xray')['outbounds'] if o['protocol']!='freedom'];assert len(outs)==2
     config.update(controller=os.environ['ASTRIVA_TEST_AGENT_ORIGIN'],core_path=os.environ['ASTRIVA_TEST_CORE'],xray_path=core,data_dir=str(root/'agent-data'),stats_port=19091)
     file=root/'agent.json';file.write_text(json.dumps(config));file.chmod(0o600)
     lf=(root/'agent.log').open('w');ap=subprocess.Popen([agent,'--config',str(file)],stdout=lf,stderr=lf);processes.append(ap)

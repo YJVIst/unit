@@ -5,6 +5,13 @@ use crate::{
 };
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+const CLASH_DOMAINS: &str = "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt";
+const CLASH_IPS: &str = "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt";
+const SURGE_DOMAINS: &str = "https://cdn.jsdelivr.net/gh/Loyalsoldier/surge-rules@release/direct.txt";
+const SURGE_IPS: &str = "https://cdn.jsdelivr.net/gh/Loyalsoldier/surge-rules@release/cncidr.txt";
+const SING_DOMAINS: &str = "https://cdn.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs";
+const SING_IPS: &str = "https://cdn.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs";
+
 pub struct Rendered {
     pub body: String,
     pub content_type: &'static str,
@@ -179,7 +186,7 @@ pub fn render(
             body.push('\n');
         }
         let list = tags.join(", ");
-        body.push_str(&format!("\n[Proxy Group]\n{proxy} = select, {auto}, {fallback}, {list}\n{auto} = url-test, {list}, url=http://www.gstatic.com/generate_204, interval=300, tolerance=50\n{fallback} = fallback, {list}, url=http://www.gstatic.com/generate_204, interval=300\n\n[Rule]\nDOMAIN-SUFFIX,local,DIRECT\nDOMAIN-SUFFIX,lan,DIRECT\nIP-CIDR,127.0.0.0/8,DIRECT,no-resolve\nIP-CIDR,10.0.0.0/8,DIRECT,no-resolve\nIP-CIDR,172.16.0.0/12,DIRECT,no-resolve\nIP-CIDR,192.168.0.0/16,DIRECT,no-resolve\nIP-CIDR6,::1/128,DIRECT,no-resolve\nIP-CIDR6,fc00::/7,DIRECT,no-resolve\nDOMAIN-SUFFIX,cn,DIRECT\nFINAL,{proxy}\n"));
+        body.push_str(&format!("\n[Proxy Group]\n{proxy} = select, {auto}, {fallback}, {list}\n{auto} = url-test, {list}, url=http://www.gstatic.com/generate_204, interval=300, tolerance=50\n{fallback} = fallback, {list}, url=http://www.gstatic.com/generate_204, interval=300\n\n[Rule]\nDOMAIN-SUFFIX,local,DIRECT\nDOMAIN-SUFFIX,lan,DIRECT\nIP-CIDR,127.0.0.0/8,DIRECT,no-resolve\nIP-CIDR,10.0.0.0/8,DIRECT,no-resolve\nIP-CIDR,172.16.0.0/12,DIRECT,no-resolve\nIP-CIDR,192.168.0.0/16,DIRECT,no-resolve\nIP-CIDR6,::1/128,DIRECT,no-resolve\nIP-CIDR6,fc00::/7,DIRECT,no-resolve\nDOMAIN-SUFFIX,cn,DIRECT\nDOMAIN-SET,{SURGE_DOMAINS},DIRECT,update-interval=86400\nRULE-SET,{SURGE_IPS},DIRECT,no-resolve,update-interval=86400\nFINAL,{proxy}\n"));
         if let Some(doh) = doh {
             body = crate::private_doh::configure_ini(
                 body,
@@ -228,7 +235,23 @@ pub fn render(
         }
         outbounds.push(json!({"type":"urltest","tag":auto,"outbounds":tags,"url":"http://www.gstatic.com/generate_204","interval":"5m","tolerance":50}));
         outbounds.push(json!({"type":"direct","tag":direct}));
-        json!({"log":{"level":"warn","timestamp":true},"dns":{"servers":[{"type":"local","tag":"local"},{"type":"https","tag":"remote","server":"1.1.1.1","path":"/dns-query","detour":proxy}],"final":"remote","strategy":"prefer_ipv4"},"inbounds":[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":1080}],"outbounds":outbounds,"route":{"default_domain_resolver":"local","rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"},{"ip_is_private":true,"outbound":direct},{"domain_suffix":[".local",".lan",".cn"],"outbound":direct}],"final":proxy}})
+        // Fetch rule files before the selected node or its private resolver is available.
+        let downloader = group("rule-download", &tags);
+        let bootstrap = if doh.is_some() { "doh-bootstrap" } else { "local" };
+        outbounds.push(json!({"type":"direct","tag":downloader,"domain_resolver":bootstrap}));
+        json!({"log":{"level":"warn","timestamp":true},"dns":{"servers":[{"type":"local","tag":"local"},{"type":"https","tag":"remote","server":"1.1.1.1","path":"/dns-query","detour":proxy}],"final":"remote","strategy":"prefer_ipv4"},"inbounds":[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":1080}],"outbounds":outbounds,
+            "experimental":{"cache_file":{"enabled":true}},
+            "route":{
+                "default_domain_resolver":"local",
+                "rule_set":[
+                    {"tag":"cn-domains","type":"remote","format":"binary","url":SING_DOMAINS,"download_detour":downloader,"update_interval":"1d"},
+                    {"tag":"cn-ips","type":"remote","format":"binary","url":SING_IPS,"download_detour":downloader,"update_interval":"1d"}
+                ],
+                "rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"},{"ip_is_private":true,"outbound":direct},
+                    {"domain_suffix":[".local",".lan",".cn"],"outbound":direct},
+                    {"rule_set":["cn-domains","cn-ips"],"outbound":direct}],
+                "final":proxy
+            }})
     } else {
         let mut proxies = Vec::new();
         for (n, tag) in nodes.iter().zip(&tags) {
@@ -256,10 +279,18 @@ pub fn render(
         }
         let mut choices = vec![auto.clone(), fallback.clone()];
         choices.extend(tags.clone());
-        json!({"mixed-port":1080,"allow-lan":false,"bind-address":"127.0.0.1","mode":"rule","log-level":"warning","dns":{"enable":true,"ipv6":true,"default-nameserver":["223.5.5.5","119.29.29.29"],"nameserver":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"]},"proxies":proxies,"proxy-groups":[{"name":proxy,"type":"select","proxies":choices},{"name":auto,"type":"url-test","proxies":tags,"url":"http://www.gstatic.com/generate_204","interval":300,"tolerance":50},{"name":fallback,"type":"fallback","proxies":tags,"url":"http://www.gstatic.com/generate_204","interval":300}],"rules":["DOMAIN-SUFFIX,local,DIRECT","DOMAIN-SUFFIX,lan,DIRECT","IP-CIDR,127.0.0.0/8,DIRECT,no-resolve","IP-CIDR,10.0.0.0/8,DIRECT,no-resolve","IP-CIDR,172.16.0.0/12,DIRECT,no-resolve","IP-CIDR,192.168.0.0/16,DIRECT,no-resolve","IP-CIDR6,::1/128,DIRECT,no-resolve","IP-CIDR6,fc00::/7,DIRECT,no-resolve","DOMAIN-SUFFIX,cn,DIRECT",format!("MATCH,{proxy}")]})
+        json!({"mixed-port":1080,"allow-lan":false,"bind-address":"127.0.0.1","mode":"rule","log-level":"warning","dns":{"enable":true,"ipv6":true,"default-nameserver":["223.5.5.5","119.29.29.29"],"nameserver":["https://dns.alidns.com/dns-query","https://doh.pub/dns-query"]},"proxies":proxies,"proxy-groups":[{"name":proxy,"type":"select","proxies":choices},{"name":auto,"type":"url-test","proxies":tags,"url":"http://www.gstatic.com/generate_204","interval":300,"tolerance":50},{"name":fallback,"type":"fallback","proxies":tags,"url":"http://www.gstatic.com/generate_204","interval":300}],"rule-providers":{
+            "cn-domains":{"type":"http","behavior":"domain","url":CLASH_DOMAINS,"path":"./ruleset/astriva-cn-domains.yaml","interval":86400},
+            "cn-ips":{"type":"http","behavior":"ipcidr","url":CLASH_IPS,"path":"./ruleset/astriva-cn-ips.yaml","interval":86400}
+        },"rules":["DOMAIN-SUFFIX,local,DIRECT","DOMAIN-SUFFIX,lan,DIRECT","IP-CIDR,127.0.0.0/8,DIRECT,no-resolve","IP-CIDR,10.0.0.0/8,DIRECT,no-resolve","IP-CIDR,172.16.0.0/12,DIRECT,no-resolve","IP-CIDR,192.168.0.0/16,DIRECT,no-resolve","IP-CIDR6,::1/128,DIRECT,no-resolve","IP-CIDR6,fc00::/7,DIRECT,no-resolve","DOMAIN-SUFFIX,cn,DIRECT","RULE-SET,cn-domains,DIRECT","RULE-SET,cn-ips,DIRECT,no-resolve",format!("MATCH,{proxy}")]})
     };
     if let Some(doh) = doh {
         crate::private_doh::configure_json(&mut content, format, &direct, doh)?;
+    }
+    if format == "xray" {
+        // The first authorized proxy is Xray's default outbound.
+        content["outbounds"].as_array_mut().unwrap().push(json!({"tag":direct,"protocol":"freedom"}));
+        content["routing"] = json!({"domainStrategy":"AsIs","rules":crate::v2rayng::direct_rules(&direct)});
     }
     Ok(Rendered {
         body: serde_json::to_string_pretty(&content).unwrap(),

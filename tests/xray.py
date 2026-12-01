@@ -93,7 +93,10 @@ try:
     refreshed=a.call('/agent/config',headers=headers)[0]
     assert [n['protocol_options'] for n in original['nodes']]==[n['protocol_options'] for n in refreshed['nodes']]
     passed('Xray form options and secret encryption/redaction/preservation')
-    profile=getsub(url,'xray');outs=profile['outbounds']
+    profile=getsub(url,'xray')
+    direct=next(o['tag'] for o in profile['outbounds'] if o['protocol']=='freedom')
+    assert profile['routing']['rules'][-1]['outboundTag']==direct
+    outs=[o for o in profile['outbounds'] if o['protocol']!='freedom']
     for n in original['nodes']:
         private=n['protocol_options'].get('vless_private')
         if private:assert private not in json.dumps(profile),'private key leaked into subscription'

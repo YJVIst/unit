@@ -756,6 +756,7 @@ async fn run() -> Result<()> {
                 .route("/payment/notify", get(billing::notify))
                 .route("/api/health", get(api::health))
                 .route("/api/public", get(api::public))
+                .route("/api/public/plans", get(network::public_plans))
                 .route("/api/member-site", get(api::member_site))
                 .route("/api/terms", get(terms::get))
                 .route("/api/register", post(auth::register))

@@ -2385,8 +2385,7 @@ export function SubscriptionTemplates() {
       <section className="card">
         <h3>分流与授权</h3>
         <p>
-          专用模板默认关闭局域网代理共享，局域网地址及 .local、.lan、.cn
-          域名直连，其他流量走所选节点。模板不依赖远程规则文件。
+          局域网、中国大陆域名和 IP 直连，其他流量走所选节点。支持远程规则的模板每天检查更新。Xray 系列使用客户端的 Geo 数据文件，通用 Base64 的分流由客户端设置。
         </p>
         <p>是否允许不安全连接遵循节点设置。</p>
       </section>

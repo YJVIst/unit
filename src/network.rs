@@ -85,6 +85,23 @@ fn validate_plan(b: &PlanInput) -> Api<()> {
     }
     Ok(())
 }
+pub async fn public_plans(State(s): State<App>) -> Api<Json<Value>> {
+    let items: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+             'id', id, 'name', name, 'description', description,
+             'traffic_bytes', traffic_bytes, 'device_limit', device_limit,
+             'prices', jsonb_strip_nulls(jsonb_build_object(
+                 'monthly', prices->'monthly', 'quarterly', prices->'quarterly',
+                 'half_yearly', prices->'half_yearly', 'yearly', prices->'yearly',
+                 'one_time', prices->'one_time', 'reset', prices->'reset'
+             ))
+         ) FROM plans WHERE listed AND enabled AND NOT deleted ORDER BY id",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    Ok(Json(json!({ "items": items })))
+}
+
 pub async fn plans(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     auth::admin(&s, &h, false).await?;
     let rows: Vec<Value> =

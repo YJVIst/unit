@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -13,6 +13,10 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import { useRemote } from "./app-shared";
+import { cycles } from "./business";
+import { bytes } from "./network";
+import { money } from "./operations";
 import { hongKongYear } from "./time";
 import { SoftwareCredit } from "./software-credit";
 import "./landing.css";
@@ -24,6 +28,57 @@ type Site = {
   tos_enabled?: boolean;
   tos_url?: string;
 };
+
+type PublicPlan = {
+  id: number;
+  name: string;
+  description: string;
+  traffic_bytes: number;
+  device_limit: number;
+  prices: Record<string, number | undefined>;
+};
+
+function PlanCard({ plan }: { plan: PublicPlan }) {
+  const offers = Object.entries(cycles).filter(
+    ([cycle]) => cycle !== "reset" && plan.prices[cycle] != null,
+  );
+  return (
+    <article className="landing-plan">
+      <h3>{plan.name}</h3>
+      <p className="landing-plan-limits">
+        {bytes(plan.traffic_bytes)} 流量 ·{" "}
+        {plan.device_limit
+          ? `${plan.device_limit} 个在线出口 IP`
+          : "不限在线出口 IP"}
+      </p>
+      {plan.description && (
+        <p className="landing-plan-description">{plan.description}</p>
+      )}
+      <div className="landing-plan-pricing">
+        {offers.length ? (
+          <dl>
+            {offers.map(([cycle, label]) => (
+              <div key={cycle}>
+                <dt>{label}</dt>
+                <dd>{money(plan.prices[cycle]!)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p>暂未开放新购</p>
+        )}
+        {plan.prices.reset != null && (
+          <dl className="landing-plan-reset">
+            <div>
+              <dt>重置流量（每次）</dt>
+              <dd>{money(plan.prices.reset)}</dd>
+            </div>
+          </dl>
+        )}
+      </div>
+    </article>
+  );
+}
 
 function OrbitalScene() {
   return (
@@ -186,6 +241,13 @@ function OrbitalScene() {
 
 export function Landing({ site, signedIn }: { site: Site; signedIn: boolean }) {
   const [menu, setMenu] = useState(false);
+  const catalog = useRemote<{ items: PublicPlan[] }>("/public/plans");
+  const showPlans = !!catalog.data?.items.length || !!catalog.error;
+  useEffect(() => {
+    if (showPlans && window.location.hash === "#plans") {
+      document.getElementById("plans")?.scrollIntoView();
+    }
+  }, [showPlans]);
   const destination = signedIn
     ? "/app"
     : site.registration_open
@@ -226,6 +288,11 @@ export function Landing({ site, signedIn }: { site: Site; signedIn: boolean }) {
             id="landing-nav"
             aria-label="首页导航"
           >
+            {showPlans && (
+              <a href="#plans" onClick={() => setMenu(false)}>
+                套餐与价格
+              </a>
+            )}
             <a href="#experience" onClick={() => setMenu(false)}>
               连接体验
             </a>
@@ -309,6 +376,29 @@ export function Landing({ site, signedIn }: { site: Site; signedIn: boolean }) {
             <span>EXPLORE / CONNECT / MANAGE</span>
           </div>
         </section>
+        {showPlans && (
+          <section
+            id="plans"
+            className="landing-plans landing-wrap"
+            aria-labelledby="plans-title"
+          >
+            <h2 id="plans-title">套餐与价格</h2>
+            {catalog.error ? (
+              <p role="status" className="landing-plans-error">
+                套餐暂时无法加载。
+                <button type="button" onClick={catalog.refresh}>
+                  重试
+                </button>
+              </p>
+            ) : (
+              <div className="landing-plan-grid">
+                {catalog.data?.items.map((plan) => (
+                  <PlanCard key={plan.id} plan={plan} />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
         <section
           className="landing-experience landing-wrap"
           id="experience"

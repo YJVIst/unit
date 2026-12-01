@@ -32,6 +32,12 @@ try:
  grant=admin.call('/admin/grants','POST',dict(user_id=uid,plan_id=plans[0]))[0]['id']
  account=user.call('/subscription')[0];assert len(account['nodes'])==2;url=account['url'];sbox=sub(url+'?format=sing-box');clash=sub(url+'?format=clash');outbounds=[x for x in sbox['outbounds'] if x['type']=='anytls'];assert len(set(n['password'] for n in outbounds))==1;password=outbounds[0]['password'];uuid.UUID(password)
  assert all(n['tls']['insecure'] is False and n['tls']['certificate'] for n in outbounds);assert all(n['fingerprint'] and not n['skip-cert-verify'] for n in clash['proxies'])
+ providers=clash['rule-providers']
+ assert providers['cn-domains']['behavior']=='domain' and providers['cn-ips']['behavior']=='ipcidr'
+ assert clash['rules'][-3:]==['RULE-SET,cn-domains,DIRECT','RULE-SET,cn-ips,DIRECT,no-resolve','MATCH,PROXY']
+ downloader=next(o for o in sbox['outbounds'] if o.get('domain_resolver')=='local' and o['type']=='direct')
+ assert all(r['download_detour']==downloader['tag'] for r in sbox['route']['rule_set'])
+ assert sbox['route']['rules'][-1]['rule_set']==[r['tag'] for r in sbox['route']['rule_set']]
  assert [x['tag'] for x in outbounds]==['AnyTLS 01 · ACME','节点·1']
  assert [x['name'] for x in clash['proxies']]==['AnyTLS 01 · ACME','节点·1']
  import base64,urllib.parse

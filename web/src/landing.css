@@ -377,6 +377,79 @@
   border-radius: 50%;
   color: #9ca6c6;
 }
+.landing-plans {
+  padding-top: clamp(52px, 7vw, 92px);
+}
+.landing-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 20px;
+  margin-top: 26px;
+}
+.landing-plan {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(20px, 2.4vw, 32px);
+  background: linear-gradient(150deg, #181c33, #101423);
+  border: 1px solid #959cce38;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.landing-plan h3 {
+  font-size: 22px;
+  line-height: 1.4;
+}
+.landing-plan .landing-plan-limits,
+.landing-plan .landing-plan-description {
+  margin-top: 12px;
+  line-height: 1.65;
+}
+.landing-plan-limits {
+  color: #c8c3f5;
+  font-size: 14px;
+}
+.landing-plan-description {
+  white-space: pre-wrap;
+  color: var(--landing-muted);
+}
+.landing-plan-pricing {
+  margin-top: auto;
+  padding-top: 22px;
+}
+.landing-plan-pricing dl {
+  display: block;
+  margin: 0;
+}
+.landing-plan-pricing dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 9px 0;
+  border-top: 1px solid #959cce29;
+}
+.landing-plan-pricing dt,
+.landing-plan-pricing p,
+.landing-plans-error {
+  color: var(--landing-muted);
+}
+.landing-plan-pricing dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.landing-plan-pricing .landing-plan-reset {
+  margin-top: 10px;
+  font-size: 14px;
+}
+.landing-plans-error button {
+  color: #c8c3f5;
+  background: transparent;
+  border: 0;
+  text-decoration: underline;
+}
 .landing-experience {
   padding-top: 92px;
 }

@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Acquire;
 use sqlx::{FromRow, Row};
@@ -30,20 +30,22 @@ async fn audit(
 ) -> Api<()> {
     auth::event(tx, Some(a), action, None, ip).await
 }
-#[derive(Serialize, Deserialize, FromRow)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanInput {
+    pub renewals_paused: Option<bool>,
     #[serde(default = "yes")]
     pub listed: bool,
     #[serde(default)]
-    #[sqlx(default)]
     pub apply_existing: bool,
     #[serde(default)]
     pub version: i64,
     pub name: String,
     pub description: String,
     pub price_cents: i64,
-    pub duration_days: i32,
+    // Older admin clients still send this field. The database owns the default.
+    #[serde(rename = "duration_days")]
+    _legacy_duration_days: Option<i32>,
     pub traffic_bytes: i64,
     pub enabled: bool,
     #[serde(default)]
@@ -77,11 +79,10 @@ fn validate_plan(b: &PlanInput) -> Api<()> {
         return Err(bad("设备数或周期价格无效"));
     }
     if b.description.chars().count() > 1000
-        || !(1..=3650).contains(&b.duration_days)
         || !(1..=1_125_899_906_842_624).contains(&b.traffic_bytes)
         || !(0..=100_000_000).contains(&b.price_cents)
     {
-        return Err(bad("套餐价格、时长或流量不符合要求"));
+        return Err(bad("套餐价格或流量不符合要求"));
     }
     Ok(())
 }
@@ -89,7 +90,7 @@ pub async fn public_plans(State(s): State<App>) -> Api<Json<Value>> {
     let items: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object(
              'id', id, 'name', name, 'description', description,
-             'traffic_bytes', traffic_bytes, 'device_limit', device_limit,
+             'traffic_bytes', traffic_bytes, 'device_limit', device_limit, 'renewals_paused', renewals_paused,
              'prices', jsonb_strip_nulls(jsonb_build_object(
                  'monthly', prices->'monthly', 'quarterly', prices->'quarterly',
                  'half_yearly', prices->'half_yearly', 'yearly', prices->'yearly',
@@ -119,7 +120,13 @@ pub async fn create_plan(
     let a = auth::admin(&s, &h, true).await?;
     validate_plan(&b)?;
     let mut tx = s.db.begin().await?;
-    let id:i64=sqlx::query_scalar("INSERT INTO plans(name,description,price_cents,duration_days,traffic_bytes,enabled,device_limit,prices,listed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id").bind(b.name.trim()).bind(b.description).bind(b.price_cents).bind(b.duration_days).bind(b.traffic_bytes).bind(b.enabled).bind(b.device_limit).bind(&b.prices).bind(b.listed).fetch_one(&mut *tx).await?;
+    let id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO plans(name,description,price_cents,traffic_bytes,enabled,device_limit,prices,listed,renewals_paused)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+    )
+    .bind(b.name.trim()).bind(b.description).bind(b.price_cents).bind(b.traffic_bytes)
+    .bind(b.enabled).bind(b.device_limit).bind(&b.prices).bind(b.listed).bind(b.renewals_paused.unwrap_or(false))
+    .fetch_one(&mut *tx).await?;
     audit(&mut tx, a.user.id, "plan.create", &client_ip(&s, &h, peer)).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
@@ -135,8 +142,8 @@ pub async fn update_plan(
     validate_plan(&b)?;
     let mut tx = s.db.begin().await?;
     crate::billing::lock(&mut tx).await?;
-    let current: i64 =
-        sqlx::query_scalar("SELECT version FROM plans WHERE id=$1 AND NOT deleted FOR UPDATE")
+    let (current, was_paused): (i64, bool) =
+        sqlx::query_as("SELECT version,renewals_paused FROM plans WHERE id=$1 AND NOT deleted FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
@@ -144,7 +151,39 @@ pub async fn update_plan(
     if b.version != current {
         return Err(bad("套餐已变化，请刷新后重新编辑"));
     }
-    if sqlx::query("UPDATE plans SET name=$1,description=$2,price_cents=$3,duration_days=$4,traffic_bytes=$5,enabled=$6,device_limit=$8,prices=$9,listed=$10,version=version+1 WHERE id=$7").bind(b.name.trim()).bind(b.description).bind(b.price_cents).bind(b.duration_days).bind(b.traffic_bytes).bind(b.enabled).bind(id).bind(b.device_limit).bind(&b.prices).bind(b.listed).execute(&mut *tx).await?.rows_affected()==0{return Err(missing())}
+    let paused = b.renewals_paused.unwrap_or(was_paused);
+    sqlx::query(
+        "UPDATE plans SET name=$1,description=$2,price_cents=$3,traffic_bytes=$4,enabled=$5,
+         device_limit=$6,prices=$7,listed=$8,renewals_paused=$10,version=version+1 WHERE id=$9",
+    )
+    .bind(b.name.trim())
+    .bind(b.description)
+    .bind(b.price_cents)
+    .bind(b.traffic_bytes)
+    .bind(b.enabled)
+    .bind(b.device_limit)
+    .bind(&b.prices)
+    .bind(b.listed)
+    .bind(id)
+    .bind(paused)
+    .execute(&mut *tx)
+    .await?;
+    if paused != was_paused {
+        if paused {
+            let pending: Vec<i64> = sqlx::query_scalar(
+                "SELECT id FROM orders WHERE plan_id=$1 AND kind='renew' AND status='pending' ORDER BY id FOR UPDATE",
+            )
+            .bind(id).fetch_all(&mut *tx).await?;
+            for order in pending {
+                crate::billing::cancel_with_reason(&mut tx, order, "套餐已暂停续费，待付续费单已取消").await?;
+            }
+        }
+        sqlx::query(
+            "UPDATE auto_renewals r SET next_attempt_at=now() FROM grants g
+             WHERE g.plan_id=$1 AND g.enabled AND NOT g.one_time AND g.user_id=r.user_id AND r.enabled",
+        )
+        .bind(id).execute(&mut *tx).await?;
+    }
     if b.apply_existing {
         sqlx::query("UPDATE grants SET quota_bytes=$1 WHERE plan_id=$2 AND enabled")
             .bind(b.traffic_bytes)
@@ -675,6 +714,7 @@ pub async fn delete_node(
 pub struct GrantInput {
     user_id: i64,
     plan_id: i64,
+    one_time: Option<bool>,
 }
 pub async fn grants(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     auth::admin(&s, &h, false).await?;
@@ -689,24 +729,44 @@ pub async fn assign(
 ) -> Api<Json<Value>> {
     let a = auth::admin(&s, &h, true).await?;
     let mut tx = s.db.begin().await?;
+    crate::billing::lock(&mut tx).await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 AND enabled FOR UPDATE")
         .bind(b.user_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| bad("用户不存在或已停用"))?;
     let plan =
-        sqlx::query_as::<_, PlanInput>("SELECT * FROM plans WHERE id=$1 AND enabled FOR SHARE")
+        sqlx::query("SELECT prices,traffic_bytes,duration_days FROM plans WHERE id=$1 AND enabled AND NOT deleted FOR SHARE")
             .bind(b.plan_id)
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(|| bad("套餐不存在或已停用"))?;
-    let token = auth::random_token();
-    sqlx::query("INSERT INTO proxy_credentials(user_id,password,token,token_hash) VALUES($1,$2,$3,$4) ON CONFLICT(user_id) DO NOTHING").bind(b.user_id).bind(secrets::seal(&s,&uuid::Uuid::new_v4().to_string())?).bind(secrets::seal(&s,&token)?).bind(secrets::digest(&token)).execute(&mut *tx).await?;
+    let prices: Value = plan.get("prices");
+    let once_only = crate::billing::one_time_only(&prices);
+    let one_time = b.one_time.unwrap_or(once_only);
+    if (one_time && !prices["one_time"].is_number()) || (!one_time && once_only) {
+        return Err(bad("开通方式与套餐价格不符，请重新选择"));
+    }
+    crate::commerce::ensure_credentials(&s, &mut tx, b.user_id).await?;
     sqlx::query("UPDATE grants SET enabled=false WHERE user_id=$1 AND enabled")
         .bind(b.user_id)
         .execute(&mut *tx)
         .await?;
-    let id:i64=sqlx::query_scalar("INSERT INTO grants(user_id,plan_id,quota_bytes,expires_at) VALUES($1,$2,$3,now()+make_interval(days=>$4)) RETURNING id").bind(b.user_id).bind(b.plan_id).bind(plan.traffic_bytes).bind(plan.duration_days).fetch_one(&mut *tx).await?;
+    let anchor = Utc::now();
+    let (index, next) =
+        crate::billing::grant_reset_schedule(&mut tx, one_time, anchor, anchor).await?;
+    let expires = if one_time {
+        crate::billing::disable_one_time_renewal(&mut tx, b.user_id).await?;
+        crate::billing::never_expires()
+    } else {
+        anchor + chrono::Duration::days(i64::from(plan.get::<i32, _>("duration_days")))
+    };
+    let id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO grants(user_id,plan_id,quota_bytes,expires_at,one_time,reset_anchor,reset_index,next_reset_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+    )
+    .bind(b.user_id).bind(b.plan_id).bind(plan.get::<i64,_>("traffic_bytes")).bind(expires)
+    .bind(one_time).bind(anchor).bind(index).bind(next).fetch_one(&mut *tx).await?;
     auth::event(
         &mut tx,
         Some(a.user.id),
@@ -743,7 +803,7 @@ pub async fn revoke_grant(
     Ok(Json(json!({"ok":true})))
 }
 pub(crate) async fn active_grant(s: &App, uid: i64) -> Api<Option<Value>> {
-    Ok(sqlx::query_scalar("SELECT grant_public(g)||jsonb_build_object('plan_name',p.name,'plan_enabled',p.enabled,'prices',p.prices) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=$1 AND g.enabled AND g.expires_at>now()").bind(uid).fetch_optional(&s.db).await?)
+    Ok(sqlx::query_scalar("SELECT grant_public(g)||jsonb_build_object('plan_name',p.name,'plan_enabled',p.enabled,'renewals_paused',p.renewals_paused,'prices',p.prices) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=$1 AND g.enabled AND g.expires_at>now()").bind(uid).fetch_optional(&s.db).await?)
 }
 pub(crate) fn usable(g: &Value) -> bool {
     g["plan_enabled"] == true
@@ -777,11 +837,14 @@ pub async fn my_subscription(State(s): State<App>, h: HeaderMap) -> Api<Json<Val
         .bind(a.user.id)
         .fetch_optional(&s.db)
         .await?;
-    let url = credential
+    let token = credential
         .filter(|_| grant.as_ref().is_some_and(|g| g["plan_enabled"] == true))
         .map(|r| secrets::open(&s, r.get("token")))
-        .transpose()?
-        .map(|t| format!("{}/subscribe/{t}", s.origin));
+        .transpose()?;
+    let url = match token {
+        Some(token) => Some(format!("{}/subscribe/{token}", crate::domains::link_origin(&s, &s.db).await?)),
+        None => None,
+    };
     let nodes = if let Some(ref g) = grant
         && usable(g)
     {
@@ -949,11 +1012,9 @@ pub async fn subscription(
             "套餐暂未配置可用节点".into(),
         ));
     }
-    let doh = crate::private_doh::profile(&s, uid, row.get::<Vec<u8>, _>("token_hash").as_slice())
-        .await?;
     let password = secrets::open(&s, row.get("password"))?;
     let tags = nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
-    let format = crate::subscriptions::client_format(q.format.as_deref(), h.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or(""));
+    let format = template.as_str();
     if matches!(format, "base64" | "general") {
         use base64::Engine;
         let mut lines = Vec::with_capacity(nodes.len());
@@ -1016,22 +1077,35 @@ pub async fn subscription(
         return Ok((
             [
                 ("content-type", "text/plain; charset=utf-8"),
+                ("content-disposition", "attachment; filename=\"subscription.txt\""),
                 ("x-astriva-excluded-nodes", excluded.as_str()),
                 ("subscription-userinfo", info.as_str()),
                 ("profile-update-interval", "6"),
+                ("vary", "User-Agent"),
                 ("cache-control", "no-store"),
             ],
             body,
         )
             .into_response());
     }
+    let doh = crate::private_doh::profile(&s, uid, row.get::<Vec<u8>, _>("token_hash").as_slice()).await?;
+    let managed_url = if matches!(format, "surge" | "surfboard") {
+        let origin = crate::domains::link_origin(&s, &s.db).await?;
+        let mut url = format!("{origin}/subscribe/{token}");
+        if q.format.is_some() {
+            url.push_str(&format!("?format={format}"));
+        }
+        url
+    } else {
+        String::new()
+    };
     let rendered = crate::subscriptions::render(
         &s,
         &nodes,
         &password,
         uid,
         format,
-        &format!("{}/subscribe/{}?format={}", s.origin, token, format),
+        &managed_url,
         doh.as_ref(),
     )?;
     let info = subscription_info(&g);
@@ -1041,6 +1115,7 @@ pub async fn subscription(
             ("subscription-userinfo", info.as_str()),
             ("x-astriva-excluded-nodes", rendered.excluded.as_str()),
             ("profile-update-interval", "6"),
+            ("vary", "User-Agent"),
             ("cache-control", "no-store"),
         ],
         rendered.body,

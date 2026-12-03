@@ -915,6 +915,7 @@ async fn run() -> Result<()> {
                     axum::routing::put(domains::toggle).delete(domains::remove),
                 )
                 .route("/api/admin/domains/{id}/check", post(domains::check))
+                .route("/api/admin/domains/{id}/links", axum::routing::put(domains::select_links))
                 .route("/api/telegram/me", get(telegram::me))
                 .route("/api/telegram/bind-key", post(telegram::bind_key))
                 .route(

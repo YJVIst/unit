@@ -13,7 +13,8 @@ pub async fn send(s: &App, to: &str, subject: &str, body: &str) -> Api<()> {
     let site: String = sqlx::query_scalar("SELECT site_name FROM site_settings")
         .fetch_one(&s.db)
         .await?;
-    let html = crate::mail_design::html(&site, subject, body, "notice", &json!({}), &s.origin);
+    let origin = crate::domains::link_origin(s, &s.db).await?;
+    let html = crate::mail_design::html(&site, subject, body, "notice", &json!({}), &origin);
     send_html(s, to, subject, body, &html).await
 }
 async fn send_html(s: &App, to: &str, subject: &str, body: &str, html: &str) -> Api<()> {
@@ -60,7 +61,7 @@ struct Rendered {
     html: String,
 }
 fn compose(
-    s: &App,
+    origin: &str,
     kind: &str,
     site: &str,
     subject: &str,
@@ -68,14 +69,14 @@ fn compose(
     mut vars: Value,
 ) -> Rendered {
     vars["site"] = json!(site);
-    vars["url"] = json!(s.origin);
+    vars["url"] = json!(origin);
     let subject = substitute(subject, &vars).replace(['\r', '\n'], " ");
     let body = substitute(body, &vars);
-    let html = crate::mail_design::html(site, &subject, &body, kind, &vars, &s.origin);
+    let html = crate::mail_design::html(site, &subject, &body, kind, &vars, origin);
     let body = format!(
         "{}\n\n{}",
         body,
-        crate::mail_design::destination(kind, &vars, &s.origin)
+        crate::mail_design::destination(kind, &vars, origin)
     );
     Rendered {
         subject,
@@ -100,7 +101,7 @@ async fn render(s: &App, kind: &str, vars: Value) -> Api<Option<Rendered>> {
         .fetch_one(&s.db)
         .await?;
     Ok(Some(compose(
-        s,
+        &crate::domains::link_origin(s, &s.db).await?,
         kind,
         &site,
         t.get("subject"),
@@ -142,7 +143,8 @@ pub async fn queue_transaction(
         let site: String = sqlx::query_scalar("SELECT site_name FROM site_settings")
             .fetch_one(&mut **tx)
             .await?;
-        let r = compose(s, kind, &site, t.get("subject"), t.get("body"), vars);
+        let origin = crate::domains::link_origin(s, &mut **tx).await?;
+        let r = compose(&origin, kind, &site, t.get("subject"), t.get("body"), vars);
         sqlx::query("INSERT INTO mail_jobs(dedupe,recipient,subject,body,html_body) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING").bind(dedupe).bind(to).bind(r.subject).bind(r.body).bind(r.html).execute(&mut **tx).await?;
     }
     Ok(())
@@ -169,7 +171,7 @@ pub async fn ticket_reply(
         .await?;
     let vars = json!({"name":row.get::<String,_>("name"),"ticket_id":row.get::<i64,_>("id").to_string(),"ticket_subject":row.get::<String,_>("subject"),"reply":row.get::<String,_>("body")});
     let r = compose(
-        s,
+        &crate::domains::link_origin(s, &mut **tx).await?,
         "ticket_reply",
         &site,
         t.get("subject"),
@@ -199,7 +201,7 @@ pub async fn preview(
         .fetch_one(&s.db)
         .await?;
     let r = compose(
-        &s,
+        &crate::domains::link_origin(&s, &s.db).await?,
         &kind,
         &site,
         &b.subject,

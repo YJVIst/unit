@@ -94,6 +94,7 @@ export function AutoRenewal() {
           <Toggle
             label="启用自动余额续费"
             on={enabled}
+            disabled={busy || (d.plan?.renewals_paused && !d.enabled)}
             set={(v) => {
               if (!busy) {
                 E(v);
@@ -104,7 +105,7 @@ export function AutoRenewal() {
           <Field label="自动续费周期">
             <select
               value={cycle}
-              disabled={busy}
+              disabled={busy || d.plan?.renewals_paused}
               onChange={(e) => {
                 C(e.target.value);
                 O("");
@@ -137,7 +138,7 @@ export function AutoRenewal() {
                 </div>
                 <div>
                   <span>计划续费时间</span>
-                  <b>{stamp(d.plan.scheduled_at)}</b>
+                  <b>{d.plan.renewals_paused ? "已暂停续费" : stamp(d.plan.scheduled_at)}</b>
                 </div>
                 <div>
                   <span>预计续费金额</span>

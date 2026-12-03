@@ -23,13 +23,43 @@ pub fn client_format<'a>(explicit: Option<&'a str>, ua: &str) -> &'a str {
         return format;
     }
     let ua = ua.trim_start().to_ascii_lowercase();
-    if ua.starts_with("surge/") || ua == "surge" || ua.starts_with("surge ") {
-        "surge"
-    } else if ua.starts_with("egern/") || ua == "egern" || ua.starts_with("egern ") {
-        "egern"
-    } else {
-        "sing-box"
+    for (product, format) in [
+        ("clash meta", "clashmeta"),
+        ("clash.meta", "clashmeta"),
+        ("clashmeta", "clashmeta"),
+        ("clashmetaforandroid", "clashmeta"),
+        ("clash verge", "mihomo"),
+        ("clash-verge", "mihomo"),
+        ("clash-verge-rev", "mihomo"),
+        ("clashverge", "mihomo"),
+        ("clashvergerev", "mihomo"),
+        ("flclash", "mihomo"),
+        ("mihomo", "mihomo"),
+        ("clashforandroid", "clash"),
+        ("clash", "clash"),
+        ("sing-box", "sing-box"),
+        ("singbox", "sing-box"),
+        ("sfa", "sing-box"),
+        ("sfi", "sing-box"),
+        ("sfm", "sing-box"),
+        ("sft", "sing-box"),
+        ("v2rayng", "v2rayng"),
+        ("v2rayn", "v2rayn"),
+        ("xray", "xray"),
+        ("xray-core", "xray"),
+        ("stash", "stash"),
+        ("surge", "surge"),
+        ("egern", "egern"),
+        ("surfboard", "surfboard"),
+    ] {
+        if ua
+            .strip_prefix(product)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', ' ', '\t', '(']))
+        {
+            return format;
+        }
     }
+    "base64"
 }
 // Client identifiers are the configured names. Never alter a user's label to
 // manufacture uniqueness; ambiguous/unrepresentable profiles fail explicitly.
@@ -303,12 +333,20 @@ pub fn render(
 mod tests {
     use super::*;
     #[test]
-    fn apple_client_format_selection() {
+    fn subscription_client_format_selection() {
         assert_eq!(client_format(None, "Surge/3500 CFNetwork/1400"), "surge");
         assert_eq!(client_format(None, "Egern/2.0"), "egern");
         assert_eq!(client_format(None, " EGERN"), "egern");
-        assert_eq!(client_format(None, "Mozilla/5.0"), "sing-box");
-        assert_eq!(client_format(None, ""), "sing-box");
+        for (ua, expected) in [
+            ("Mozilla/5.0", "base64"), ("", "base64"), ("not-surge/1", "base64"),
+            ("Clash-Verge/v2", "mihomo"), ("Clash.Meta/v1.18", "clashmeta"),
+            ("Clash/1", "clash"), ("Mihomo/1", "mihomo"), ("SFI/1", "sing-box"),
+            ("sing-box/1.12", "sing-box"), ("v2rayNG/1.10", "v2rayng"),
+            ("v2rayN/7", "v2rayn"), ("Xray/25", "xray"), ("Stash/3", "stash"),
+            ("Surfboard/2", "surfboard"), ("v2rayNext/1", "base64"),
+        ] {
+            assert_eq!(client_format(None, ua), expected, "{ua}");
+        }
         assert_eq!(client_format(Some("base64"), "Surge/1"), "base64");
         assert_eq!(client_format(Some("xray"), "Egern/1"), "xray");
         assert_eq!(client_format(Some("invalid"), "Egern/1"), "invalid");

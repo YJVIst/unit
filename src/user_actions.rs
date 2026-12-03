@@ -57,7 +57,7 @@ pub async fn subscription(
         .await?
         .ok_or_else(|| bad("用户尚未开通订阅，请先分配并完成套餐订单"))?;
     Ok(Json(
-        json!({"url":format!("{}/subscribe/{}?format=base64",s.origin,secrets::open(&s,&token)?)}),
+        json!({"url":format!("{}/subscribe/{}",crate::domains::link_origin(&s, &s.db).await?,secrets::open(&s,&token)?)}),
     ))
 }
 pub async fn doh(State(s): State<App>, h: HeaderMap, Path(id): Path<i64>) -> Api<Json<Value>> {
@@ -102,9 +102,10 @@ pub async fn rotate(
         &client_ip(&s, &h, peer),
     )
     .await?;
+    let origin = crate::domains::link_origin(&s, &mut *tx).await?;
     tx.commit().await?;
     Ok(Json(
-        json!({"ok":true,"url":format!("{}/subscribe/{token}?format=base64",s.origin)}),
+        json!({"ok":true,"url":format!("{origin}/subscribe/{token}")}),
     ))
 }
 pub async fn reset_traffic(

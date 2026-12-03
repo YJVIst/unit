@@ -410,7 +410,6 @@
   font-size: 14px;
 }
 .landing-plan-description {
-  white-space: pre-wrap;
   color: var(--landing-muted);
 }
 .landing-plan-pricing {

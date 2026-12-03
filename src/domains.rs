@@ -84,6 +84,38 @@ pub async fn list(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
         .await?;
     Ok(Json(json!({"primary":s.origin,"domains":rows})))
 }
+pub(crate) async fn link_origin<'e>(s: &App, db: impl sqlx::PgExecutor<'e>) -> Api<String> {
+    Ok(
+        sqlx::query_scalar("SELECT origin FROM site_domains WHERE for_links")
+            .fetch_optional(db)
+            .await?
+            .unwrap_or_else(|| s.origin.clone()),
+    )
+}
+pub async fn select_links(
+    State(s): State<App>,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+) -> Api<Json<Value>> {
+    let a = auth::admin(&s, &h, true).await?;
+    let mut tx = s.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(738125)")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE site_domains SET for_links=false WHERE for_links")
+        .execute(&mut *tx)
+        .await?;
+    if id != 0 {
+        let changed = sqlx::query("UPDATE site_domains SET for_links=true WHERE id=$1 AND enabled AND dns_ok AND https_ok")
+            .bind(id).execute(&mut *tx).await?;
+        if changed.rows_affected() == 0 {
+            return Err(bad("请选择已通过检查并启用的绑定域名"));
+        }
+    }
+    auth::event(&mut tx, Some(a.user.id), "domain.links", Some(id), "").await?;
+    tx.commit().await?;
+    list(State(s), h).await
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Add {

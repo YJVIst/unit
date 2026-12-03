@@ -31,8 +31,8 @@ try {
   const plans=page.getByRole('region',{name:'套餐与价格'});
   await expect(plans.getByRole('article')).toHaveCount(2);
   const standard=plans.getByRole('article').filter({hasText:'标准套餐'});
-  await expect(standard.locator('.landing-plan-description')).toHaveText('首行说明\n第二行说明');
-  expect(await standard.locator('.landing-plan-description').evaluate(e=>getComputedStyle(e).whiteSpace)).toBe('pre-wrap');
+  await expect(standard.locator('.landing-plan-description')).toHaveText('首行说明\n第二行说明', {useInnerText: true});
+  await expect(standard.locator('.landing-plan-description br')).toHaveCount(1);
   for(const [label,amount] of [['月付','¥12.99'],['年付','¥99.00'],['一次性','¥0.00'],['重置流量（每次）','¥2.50']]){
    await expect(standard.getByText(label,{exact:true}).locator('..')).toContainText(amount);
   }

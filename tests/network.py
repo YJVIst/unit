@@ -42,6 +42,9 @@ try:
  assert [x['name'] for x in clash['proxies']]==['AnyTLS 01 · ACME','节点·1']
  import base64,urllib.parse
  links=base64.b64decode(urllib.request.urlopen(url+'?format=base64').read()).decode().splitlines()
+ with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'unknown-test-client'})) as response:
+  assert base64.b64decode(response.read(),validate=True).decode().splitlines()==links
+  assert 'User-Agent' in response.headers['vary'] and 'attachment' in response.headers['content-disposition']
  assert [urllib.parse.unquote(urllib.parse.urlsplit(x).fragment) for x in links]==['AnyTLS 01 · ACME','节点·1']
  # Each dedicated client profile retains self-signed certificate verification.
  stash=sub(url+'?format=stash');assert all(n['server-cert-fingerprint'] and not n['skip-cert-verify'] for n in stash['proxies'])
@@ -83,8 +86,8 @@ try:
  sql(f"UPDATE grants SET expires_at=now()+interval '1 day' WHERE id={grant}");report(0,2*1024*1024,8192);assert user.call('/subscription')[0]['nodes']==[];assert admin.call('/agent/config',headers=agents[1])[0]['nodes'][0]['users']==[];sub(url,403)
  passed('expiry and combined quota exhaustion remove all authorization and reject subscription retrieval')
  next_grant=admin.call('/admin/grants','POST',dict(user_id=uid,plan_id=plans[1]))[0]['id'];assert next_grant!=grant
- account=user.call('/subscription')[0];assert account['url']==url and [n['id'] for n in account['nodes']]==[other];assert sub(url)['outbounds'][1]['password']==password
- user.call('/subscription/rotate','POST',{});sub(url,404);newurl=user.call('/subscription')[0]['url'];assert newurl!=url;assert sub(newurl)['outbounds'][1]['password']!=password
+ account=user.call('/subscription')[0];assert account['url']==url and [n['id'] for n in account['nodes']]==[other];assert sub(url+'?format=sing-box')['outbounds'][1]['password']==password
+ user.call('/subscription/rotate','POST',{});sub(url,404);newurl=user.call('/subscription')[0]['url'];assert newurl!=url;assert sub(newurl+'?format=sing-box')['outbounds'][1]['password']!=password
  desired=admin.call('/agent/config',headers=agents[1])[0];assert desired['nodes'][0]['users']==[];assert desired['nodes'][1]['users'][0]['grant_id']==next_grant
  passed('package replacement preserves credentials; explicit rotation changes every node credential and invalidates old URLs')
  admin.call('/admin/grants/'+str(next_grant),'DELETE');assert user.call('/subscription')[0]['nodes']==[];sub(newurl,403)

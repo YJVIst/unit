@@ -1,0 +1,44 @@
+.rich-text {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.65;
+}
+.rich-text > :first-child {
+  margin-top: 0;
+}
+.rich-text > :last-child {
+  margin-bottom: 0;
+}
+.rich-text :is(ol, ul) {
+  padding-inline-start: 1.5em;
+}
+.rich-text blockquote {
+  margin-inline: 0;
+  padding-inline-start: 1em;
+  border-inline-start: 3px solid currentColor;
+}
+.rich-text pre {
+  padding: 0.6em;
+  overflow-x: auto;
+  white-space: pre;
+}
+.rich-text img {
+  max-width: 100%;
+  height: auto;
+}
+.rich-text table {
+  min-width: 0;
+  width: auto;
+  border-collapse: collapse;
+}
+.rich-text :is(th, td) {
+  padding: 0.3em 0.6em;
+  border: 1px solid currentColor;
+}
+.rich-text a {
+  color: inherit;
+  text-decoration: underline;
+}

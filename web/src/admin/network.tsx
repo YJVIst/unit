@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 import { usePageSize } from "../pagination";
+import { RichText, RichTextPreview } from "../rich-text";
+import { oneTimeOnly, planCycles, purchaseCycles } from "../plan-prices";
 import { BulkServerUpdate, ServerUpdate } from "./maintenance";
 import {
   NodeProtocolOptions,
@@ -106,6 +108,7 @@ type ServerData = {
   deploy_error: string;
 };
 type Plan = {
+  renewals_paused: boolean;
   active_users?: number;
   listed: boolean;
   version: number;
@@ -116,7 +119,6 @@ type Plan = {
   name: string;
   description: string;
   price_cents: number;
-  duration_days: number;
   traffic_bytes: number;
   enabled: boolean;
 };
@@ -1360,7 +1362,7 @@ function NodeForm({
                   <span>
                     <b>{p.name}</b>
                     <small>
-                      {bytes(p.traffic_bytes)} / {p.duration_days} 天
+                      {bytes(p.traffic_bytes)}
                       {!p.enabled ? " · 已停用" : ""}
                     </small>
                   </span>
@@ -1690,12 +1692,12 @@ function PlanForm({
         name: "",
         description: "",
         price_cents: 0,
-        duration_days: 30,
         traffic_bytes: 107374182400,
         enabled: true,
         device_limit: 0,
         prices: {} as Record<string, number | null>,
         listed: true,
+        renewals_paused: false,
         version: 0,
         apply_existing: false,
       },
@@ -1720,18 +1722,18 @@ function PlanForm({
           setBusy(true);
           setError("");
           try {
-            const { name, description, duration_days, enabled } = form;
+            const { name, description, enabled } = form;
             await api(
               "/admin/plans" + (plan ? "/" + plan.id : ""),
               plan ? "PUT" : "POST",
               {
                 name,
                 description,
-                duration_days,
                 enabled,
                 traffic_bytes: Math.round(+gb * 1073741824),
                 price_cents: 0,
                 listed: form.listed,
+                renewals_paused: form.renewals_paused,
                 version: form.version,
                 apply_existing: !!form.apply_existing,
                 device_limit: form.device_limit,
@@ -1759,7 +1761,7 @@ function PlanForm({
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
         </Field>
-        <Field label="套餐说明">
+        <Field label="套餐说明" hint="支持 Markdown 和 HTML 排版。">
           <textarea
             rows={3}
             maxLength={1000}
@@ -1767,6 +1769,7 @@ function PlanForm({
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
         </Field>
+        <RichTextPreview label="预览套餐说明" source={form.description} />
         <div className="form-columns">
           <Field label="套餐流量（GB）">
             <input
@@ -1779,48 +1782,29 @@ function PlanForm({
               onChange={(e) => setGb(e.target.value)}
             />
           </Field>
-          <Field label="有效天数">
+          <Field
+            label="连接设备限制"
+            hint="0 为不限；按跨节点去重的在线出口 IP 计算。"
+          >
             <input
               type="number"
-              min={1}
-              max={3650}
+              min="0"
+              max="10000"
               required
-              value={form.duration_days}
+              value={form.device_limit}
               onChange={(e) =>
-                setForm({ ...form, duration_days: +e.target.value })
+                setForm({ ...form, device_limit: +e.target.value })
               }
             />
           </Field>
         </div>
-        <Field
-          label="连接设备限制"
-          hint="0 为不限；按跨节点去重的在线出口 IP 计算。"
-        >
-          <input
-            type="number"
-            min="0"
-            max="10000"
-            required
-            value={form.device_limit}
-            onChange={(e) =>
-              setForm({ ...form, device_limit: +e.target.value })
-            }
-          />
-        </Field>
         <h3>周期价格</h3>
         <p className="muted">
           单位：元。留空表示不支持此周期；填写 0
           表示免费。一次性流量不按月重置，无到期时间。
         </p>
         <div className="form-columns">
-          {Object.entries({
-            monthly: "月付",
-            quarterly: "季付",
-            half_yearly: "半年付",
-            yearly: "年付",
-            one_time: "一次性",
-            reset: "重置流量",
-          }).map(([key, label]) => (
+          {Object.entries(planCycles).map(([key, label]) => (
             <Field key={key} label={label + "价格（元）"}>
               <input
                 type="number"
@@ -1840,7 +1824,13 @@ function PlanForm({
           label="上架套餐（允许新购）"
           on={form.listed}
           set={(listed) => setForm({ ...form, listed })}
-          hint="下架不影响原用户续费、重置流量和正常使用。"
+          hint="下架后停止新购，已有用户的续费由下方开关控制。"
+        />
+        <Toggle
+          label="暂停用户续费"
+          on={form.renewals_paused}
+          set={(renewals_paused) => setForm({ ...form, renewals_paused })}
+          hint="对上架和下架套餐均生效。开启会取消待支付的续费订单，并暂停手动和自动续费。"
         />
         {plan && (
           <Toggle
@@ -1859,6 +1849,29 @@ function PlanForm({
         <Actions busy={busy} close={close} />
       </form>
     </Modal>
+  );
+}
+function PlanPrices({ prices }: Pick<Plan, "prices">) {
+  const [first, ...others] = purchaseCycles(prices);
+  return (
+    <>
+      {first ? (
+        <div className="plan-price">
+          <span>¥</span>
+          {(prices[first]! / 100).toFixed(2)}
+          <small>/ {planCycles[first]}</small>
+        </div>
+      ) : (
+        <p>暂无新购价格</p>
+      )}
+      {others.length > 0 && (
+        <small>
+          {others
+            .map((k) => planCycles[k] + " ¥" + (prices[k]! / 100).toFixed(2))
+            .join(" · ")}
+        </small>
+      )}
+    </>
   );
 }
 export function PlansPage() {
@@ -1889,15 +1902,10 @@ export function PlansPage() {
             </div>
             <h2>{p.name}</h2>
             {p.description && (
-              <p className="plan-description">{p.description}</p>
+              <RichText className="plan-description" source={p.description} />
             )}
-            <div className="plan-price">
-              <span>¥</span>
-              {p.prices?.monthly != null
-                ? (p.prices.monthly / 100).toFixed(2)
-                : "—"}
-              <small>/ 月付</small>
-            </div>
+            <PlanPrices prices={p.prices} />
+            {p.renewals_paused && <small>已暂停用户续费</small>}
             <p>有效套餐人数：{p.active_users ?? 0} 人</p>
             <div className="plan-perks">
               <span>
@@ -1957,8 +1965,11 @@ function GrantForm({ close, done }: { close: () => void; done: () => void }) {
     plans = useData<{ items: Plan[] }>("/admin/plans"),
     [user, setUser] = useState(0),
     [plan, setPlan] = useState(0),
+    [once, setOnce] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const prices = plans.data?.items.find((p) => p.id === plan)?.prices;
+  const mixed = prices?.one_time != null && !oneTimeOnly(prices);
   return (
     <Modal title="为用户开通套餐" close={close}>
       <form
@@ -1971,6 +1982,7 @@ function GrantForm({ close, done }: { close: () => void; done: () => void }) {
             await api("/admin/grants", "POST", {
               user_id: user,
               plan_id: plan,
+              one_time: mixed ? once : undefined,
             });
             done();
           } catch (e) {
@@ -2006,20 +2018,27 @@ function GrantForm({ close, done }: { close: () => void; done: () => void }) {
           <select
             required
             value={plan || ""}
-            onChange={(e) => setPlan(+e.target.value)}
+            onChange={(e) => {
+              setPlan(+e.target.value);
+              setOnce(false);
+            }}
           >
             <option value="">请选择套餐</option>
             {plans.data?.items
               .filter((p) => p.enabled)
               .map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} · {bytes(p.traffic_bytes)} / {p.duration_days} 天
+                  {p.name} · {bytes(p.traffic_bytes)}
                 </option>
               ))}
           </select>
         </Field>
+        {mixed && <Toggle label="按一次性流量开通" on={once} set={setOnce} />}
         <div className="info-inline">
-          从现在开始计算有效期。已有套餐会被替换，额度重新计算；用户的订阅链接和所有节点的共同密码保持不变。
+          {prices &&
+            (oneTimeOnly(prices) || (mixed && once)) &&
+            "一次性流量无到期时间。"}
+          已有套餐会被替换，流量额度重新计算。
         </div>
         <Actions busy={busy} close={close} label="确认开通" />
       </form>

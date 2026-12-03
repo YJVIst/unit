@@ -40,9 +40,15 @@ try:
  p=next(p for p in a.call('/admin/plans')[0]['items'] if p['id']==pid);payload=plan_payload(p)|{'traffic_bytes':2*1073741824,'listed':True,'apply_existing':True};a.call('/admin/plans/'+str(pid),'PUT',payload);a.call('/admin/plans/'+str(pid),'PUT',payload,400);assert buyer.call('/subscription')[0]['grant']['quota_bytes']==2*1073741824
  passed('optimistic plan edits and explicit propagation update current quotas without resetting usage')
  # Two independent payment methods; backend signs amount, method and callback, not browser return.
- for typ,name in [('alipay','支付宝'),('wxpay','微信')]:a.call('/admin/payment-methods/0','PUT',dict(name=name,type=typ,gateway='https://merchant.example.test',pid='1001',secret='test-merchant-key',enabled=True,version=0))
+ for typ,name in [('alipay','支付宝'),('wxpay','微信')]:
+  method=dict(name=name,type=typ,gateway='https://merchant.example.test',pid='1001',secret='test-merchant-key',enabled=True,version=0)
+  if typ=='alipay':method['callback_domain']='Notify.Example.Test/'
+  a.call('/admin/payment-methods/0','PUT',method)
  methods=a.call('/payment-methods')[0]['items'];assert len(methods)==2 and 'test-merchant-key' not in json.dumps(methods);assert sql("SELECT bool_and(secret LIKE 'v1:%') FROM payment_methods")=='t';assert all(set(m)=={'id','name','type','fee_bps'} for m in stranger.call('/payment-methods')[0]['items'])
  credit(stranger,suid,350);o=order(stranger,pid);ch=stranger.call('/orders/'+str(o['id'])+'/checkout','POST',{'method_id':methods[0]['id'],'use_balance':True})[0];assert ch['held_cents']==350 and ch['external_cents']==650 and stranger.call('/wallet')[0]['balance_cents']==0
+ fields=dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(ch['url']).query))
+ assert fields['notify_url']=='https://notify.example.test/payment/notify'
+ assert fields['return_url']==origin+'/app/orders?payment=return' and fields['sign']==sign(fields,'test-merchant-key')
  stranger.call('/orders/'+str(o['id'])+'/checkout','POST',{'method_id':methods[1]['id'],'use_balance':False},400);again=stranger.call('/orders/'+str(o['id'])+'/checkout','POST',{'method_id':methods[0]['id'],'use_balance':False})[0];assert ch==again;stored=stranger.call('/orders')[0]['items'][0];assert stored['payment_method_id']==methods[0]['id'] and stored['external_cents']==650 and stored['balance_cents']==350
  v=notification(ch['url']);bad=dict(v,sign='0'*32);notify(bad,400);notify(notification(ch['url'],money='6.51'),400);notify(notification(ch['url'],pid='1002'),400)
  # A merchant-signed channel switch is allowed. Altering the type without
@@ -53,6 +59,7 @@ try:
  assert sql(f"SELECT status FROM orders WHERE id={o['id']}")=='paid';assert sql(f"SELECT count(*) FROM grants WHERE user_id={suid} AND enabled")=='1';assert stranger.call('/wallet')[0]['balance_cents']==0
  passed('encrypted merchant settings, exact mixed payment, signed amount/type/merchant checks, duplicate-key rejection and concurrent callback idempotency')
  clear();credit(stranger,suid,350);o=order(stranger,pid);ch=stranger.call('/orders/'+str(o['id'])+'/checkout','POST',{'method_id':methods[1]['id'],'use_balance':True})[0];assert dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(ch['url']).query))['type']=='wxpay';cancel(stranger,o);assert stranger.call('/wallet')[0]['balance_cents']==350;notify(notification(ch['url']));notify(notification(ch['url']));assert stranger.call('/wallet')[0]['balance_cents']==1000;assert sql(f"SELECT status FROM orders WHERE id={o['id']}")=='cancelled';assert sql(f"SELECT status FROM payment_attempts WHERE order_id={o['id']}")=='credited'
+ assert dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(ch['url']).query))['notify_url']==origin+'/payment/notify'
  passed('WeChat mapping, cancelled balance release, late external payment credited exactly once without reopening subscription')
  # Frozen merchant snapshot remains valid after merchant configuration changes.
  o=order(stranger,pid);ch=stranger.call('/orders/'+str(o['id'])+'/checkout','POST',{'method_id':methods[0]['id'],'use_balance':False})[0];m=methods[0];a.call('/admin/payment-methods/'+str(m['id']),'PUT',{k:m[k] for k in ['name','type','gateway','pid','enabled','version']}|{'secret':'changed-key'});notify(notification(ch['url']));assert sql(f"SELECT status FROM orders WHERE id={o['id']}")=='paid'

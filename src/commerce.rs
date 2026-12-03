@@ -44,8 +44,7 @@ pub struct UserEdit {
     pub quota_bytes: Option<i64>,
     pub used_bytes: Option<i64>,
     pub expires_at: Option<DateTime<Utc>>,
-    #[serde(default)]
-    pub one_time: bool,
+    pub one_time: Option<bool>,
     pub version: i64,
 }
 pub async fn edit_user(
@@ -153,34 +152,31 @@ pub async fn edit_user(
         if !(1..=1_125_899_906_842_624).contains(&quota) {
             return Err(bad("套餐流量无效"));
         }
-        let expires = if b.one_time {
+        let same_grant = current
+            .as_ref()
+            .filter(|g| g.get::<i64, _>("plan_id") == plan_id);
+        let one_time = b.one_time.unwrap_or_else(|| match same_grant {
+            Some(g) => g.get("one_time"),
+            None => crate::billing::one_time_only(&p.get("prices")),
+        });
+        let expires = if one_time {
             crate::billing::never_expires()
         } else {
             b.expires_at.ok_or_else(|| bad("请选择到期时间"))?
         };
-        if current
-            .as_ref()
-            .is_some_and(|g| g.get::<i64, _>("plan_id") == plan_id)
-        {
-            let g = current.as_ref().unwrap();
-            let mode_changed = g.get::<bool, _>("one_time") != b.one_time;
+        if let Some(g) = same_grant {
+            let mode_changed = g.get::<bool, _>("one_time") != one_time;
             let anchor = if mode_changed {
                 Utc::now()
             } else {
                 g.get("reset_anchor")
             };
-            let (index, next) = if b.one_time {
-                (0, crate::billing::never_expires())
-            } else if mode_changed {
-                crate::operations::next_reset(
-                    anchor,
-                    Utc::now(),
-                    &crate::billing::operation_config(&mut tx).await?.reset_mode,
-                )
+            let (index, next) = if one_time || mode_changed {
+                crate::billing::grant_reset_schedule(&mut tx, one_time, anchor, anchor).await?
             } else {
                 (g.get("reset_index"), g.get("next_reset_at"))
             };
-            sqlx::query("UPDATE grants SET quota_bytes=$1,expires_at=$2,upload=CASE WHEN $3::bigint IS NULL THEN upload ELSE 0 END,download=COALESCE($3,download),one_time=$5,next_reset_at=$6,reset_anchor=$7,reset_index=$8 WHERE id=$4").bind(quota).bind(expires).bind(b.used_bytes).bind(g.get::<i64,_>("id")).bind(b.one_time).bind(next).bind(anchor).bind(index).execute(&mut *tx).await?;
+            sqlx::query("UPDATE grants SET quota_bytes=$1,expires_at=$2,upload=CASE WHEN $3::bigint IS NULL THEN upload ELSE 0 END,download=COALESCE($3,download),one_time=$5,next_reset_at=$6,reset_anchor=$7,reset_index=$8 WHERE id=$4").bind(quota).bind(expires).bind(b.used_bytes).bind(g.get::<i64,_>("id")).bind(one_time).bind(next).bind(anchor).bind(index).execute(&mut *tx).await?;
         } else {
             sqlx::query("UPDATE grants SET enabled=false WHERE user_id=$1")
                 .bind(id)
@@ -188,25 +184,18 @@ pub async fn edit_user(
                 .await?;
             ensure_credentials(&s, &mut tx, id).await?;
             let anchor = Utc::now();
-            let (index, next) = if b.one_time {
-                (0, crate::billing::never_expires())
-            } else {
-                crate::operations::next_reset(
-                    anchor,
-                    anchor,
-                    &crate::billing::operation_config(&mut tx).await?.reset_mode,
-                )
-            };
-            sqlx::query("INSERT INTO grants(user_id,plan_id,quota_bytes,download,expires_at,one_time,next_reset_at,reset_anchor,reset_index) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(id).bind(plan_id).bind(quota).bind(b.used_bytes.unwrap_or(0)).bind(expires).bind(b.one_time).bind(next).bind(anchor).bind(index).execute(&mut *tx).await?;
+            let (index, next) =
+                crate::billing::grant_reset_schedule(&mut tx, one_time, anchor, anchor).await?;
+            sqlx::query("INSERT INTO grants(user_id,plan_id,quota_bytes,download,expires_at,one_time,next_reset_at,reset_anchor,reset_index) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(id).bind(plan_id).bind(quota).bind(b.used_bytes.unwrap_or(0)).bind(expires).bind(one_time).bind(next).bind(anchor).bind(index).execute(&mut *tx).await?;
+        }
+        if one_time {
+            crate::billing::disable_one_time_renewal(&mut tx, id).await?;
         }
     } else {
         sqlx::query("UPDATE grants SET enabled=false WHERE user_id=$1 AND enabled")
             .bind(id)
             .execute(&mut *tx)
             .await?;
-    }
-    if b.plan_id.is_some() && b.one_time {
-        sqlx::query("UPDATE auto_renewals SET enabled=false,status='disabled',message='一次性流量套餐无需自动续费',version=version+1 WHERE user_id=$1").bind(id).execute(&mut *tx).await?;
     }
     auth::event(
         &mut tx,

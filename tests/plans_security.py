@@ -67,7 +67,7 @@ try:
  # A separate ordinary user exercises the complete billing lifecycle.
  clear();buyer=Client();buyer_id=buyer.call('/register','POST',dict(email='flow@example.test',name='一次性流量测试',password=pw),201)[0]['user']['id'];buyer.login('flow@example.test',pw)
  sql(f'UPDATE users SET balance_cents=1000000 WHERE id={buyer_id}')
- def plan(name,prices):return a.call('/admin/plans','POST',dict(name=name,description='一次性流量\n可付费重置',price_cents=0,duration_days=30,traffic_bytes=1000000,device_limit=2,enabled=True,listed=True,prices=prices))[0]['id']
+ def plan(name,prices):return a.call('/admin/plans','POST',dict(name=name,description='一次性流量\n可付费重置',price_cents=0,traffic_bytes=1000000,device_limit=2,enabled=True,listed=True,prices=prices))[0]['id']
  pid=plan('混合周期测试',{'one_time':10000,'monthly':4000,'reset':2000});other=plan('更换测试',{'one_time':30000,'monthly':10000,'reset':1000})
  def buy(pid,cycle):
   clear();return buyer.call('/orders','POST',{'plan_id':pid,'cycle':cycle,'idempotency':str(uuid.uuid4())})[0]
@@ -105,6 +105,15 @@ try:
   a.call('/admin/coupons/0','PUT',coupon)
   result=cash.call('/orders/quote','POST',{'plan_id':pid,'cycle':'one_time','coupon':coupon['code']},200 if kind=='recurring' else 400)[0]
   if kind=='recurring':assert result['discount_cents']==1000
+ for allowed_cycle,rejected_cycle in [('one_time','monthly'),('monthly','one_time')]:
+  code='SCOPE-'+allowed_cycle.replace('_','-').upper()
+  a.call('/admin/coupons/0','PUT',coupon|{'code':code,'cycles':[allowed_cycle]})
+  cash.call('/orders/quote','POST',{'plan_id':pid,'cycle':allowed_cycle,'coupon':code})
+  for plan_id,cycle in [(other,allowed_cycle),(pid,rejected_cycle)]:
+   cash.call('/orders/quote','POST',{'plan_id':plan_id,'cycle':cycle,'coupon':code},400)
+   cash.call('/orders','POST',{'plan_id':plan_id,'cycle':cycle,'coupon':code,'idempotency':str(uuid.uuid4())},400)
+ for kind in ['first_month','renewal','renewal_recurring']:
+  a.call('/admin/coupons/0','PUT',coupon|{'code':'INVALID-ONCE','kind':kind,'cycles':['one_time']},400)
  method={'name':'一次性支付测试','type':'alipay','gateway':'https://merchant.example.test/submit.php','pid':'12345','secret':'one-time-test-merchant-key','enabled':True,'fee_bps':300,'version':0};a.call('/admin/payment-methods/0','PUT',method)
  mid=next(m['id'] for m in a.call('/payment-methods')[0]['items'] if m['name']==method['name'])
  o=cash.call('/orders','POST',{'plan_id':pid,'cycle':'one_time','coupon':'ONCERECURRING','idempotency':str(uuid.uuid4())})[0]
@@ -126,6 +135,16 @@ try:
  editmode(True);assert not cash.call('/auto-renewal')[0]['enabled']
  assert cash.call('/subscription')[0]['grant']['next_reset_at'] is None
  passed('administrator changes between no-expiry and recurring grants restore reset schedule and disable inapplicable automatic renewal')
+ once_only=plan('仅一次性免费',{'one_time':0,'monthly':None,'reset':100})
+ def assign(plan_id,**mode):
+  a.call('/admin/grants','POST',dict(user_id=uid,plan_id=plan_id,**mode))
+  return cash.call('/subscription')[0]['grant']
+ assert assign(once_only)['expires_at'] is None
+ a.call('/admin/grants','POST',dict(user_id=uid,plan_id=once_only,one_time=False),400)
+ assert assign(pid,one_time=True)['next_reset_at'] is None
+ periodic=assign(pid)
+ days=(datetime.datetime.fromisoformat(periodic['expires_at'])-datetime.datetime.now(datetime.timezone.utc)).total_seconds()/86400
+ assert not periodic['one_time'] and abs(days-30)<0.001
  clear()
  def gate(**updates):
   v=a.call('/admin/subscription-access')[0];a.call('/admin/subscription-access','PUT',{'config':v['config']|updates,'version':v['version']});return v

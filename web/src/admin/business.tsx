@@ -1,3 +1,4 @@
+import { RichText } from "../rich-text";
 import { BuiltinDohSettings } from "./doh";
 import { Copy, Gift, Mail, Plus, ShoppingBag, Wallet, X } from "lucide-react";
 import React, { useContext, useEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import {
 } from "../network";
 import { PageSize, usePageSize } from "../pagination";
 import { fromLocalTime, localTime } from "../time";
+import { oneTimeOnly, planCycles, storePrices } from "../plan-prices";
 import { DomainSettings } from "./domains";
 import {
   MailTemplates,
@@ -27,13 +29,11 @@ import { UserActionDialog, UserMenu } from "./user-actions";
 import { ManualOrder } from "./wallet";
 export { WalletPage } from "./wallet";
 export const cycles: Record<string, string> = {
-  monthly: "月付",
-  quarterly: "季付",
-  half_yearly: "半年付",
-  yearly: "年付",
-  reset: "重置流量",
+  ...planCycles,
   once: "一次性",
 };
+const defaultGrantExpiry = () =>
+  localTime(new Date(Date.now() + 30 * 86400000).toISOString());
 const money = (n: number) => "¥" + (n / 100).toFixed(2);
 type Row = Record<string, any>;
 function Pager({
@@ -110,9 +110,7 @@ function UserDrawer({
         one_time: !!g?.one_time,
         quota: (g?.quota_bytes || 107374182400) / 1073741824,
         used: (g ? g.upload + g.download : 0) / 1073741824,
-        expires: localTime(
-          g?.expires_at || new Date(Date.now() + 30 * 86400000).toISOString(),
-        ),
+        expires: g?.expires_at ? localTime(g.expires_at) : defaultGrantExpiry(),
       });
     }
   }, [data.data]);
@@ -180,7 +178,8 @@ function UserDrawer({
                   : null,
                 expires_at:
                   f.plan_id && !f.one_time
-                    ? original && f.expires === localTime(original.expires_at)
+                    ? original?.expires_at &&
+                      f.expires === localTime(original.expires_at)
                       ? original.expires_at
                       : fromLocalTime(f.expires)
                     : null,
@@ -330,19 +329,22 @@ function UserDrawer({
                 const p = plans.data?.items.find(
                   (p: Row) => p.id === Number(e.target.value),
                 );
+                const original = data.data?.grant;
+                const grant = p && p.id === original?.plan_id ? original : null;
                 set({
                   ...f,
                   plan_id: e.target.value,
-                  quota: p ? p.traffic_bytes / 1073741824 : f.quota,
-                  used: p && p.id !== data.data?.grant?.plan_id ? 0 : f.used,
-                  expires:
-                    p && p.id !== data.data?.grant?.plan_id
-                      ? localTime(
-                          new Date(
-                            Date.now() + p.duration_days * 86400000,
-                          ).toISOString(),
-                        )
-                      : f.expires,
+                  quota:
+                    (grant?.quota_bytes ?? p?.traffic_bytes ?? 0) / 1073741824,
+                  used: grant
+                    ? (grant.upload + grant.download) / 1073741824
+                    : 0,
+                  one_time: grant
+                    ? grant.one_time
+                    : !!p && oneTimeOnly(p.prices),
+                  expires: grant?.expires_at
+                    ? localTime(grant.expires_at)
+                    : defaultGrantExpiry(),
                 });
               }}
             >
@@ -982,17 +984,22 @@ export function OrdersPage({ admin = false }: { admin?: boolean }) {
 export function StorePage() {
   const data = useData<Row>("/subscription"),
     [plan, P] = useState<Row | null>(null);
+  const availablePlans = data.data?.plans.map((p: Row) => ({
+    ...p,
+    prices: storePrices(p.prices, p.id, data.data?.grant, p.renewals_paused),
+  }));
   return (
     <>
       <Heading title="购买套餐" sub="续费只延长有效期，不重置流量。" />
       <Message text={data.error} />
       <div className="plan-grid">
-        {data.data?.plans.map((p: Row) => (
+        {availablePlans?.map((p: Row) => (
           <section className="card plan-card" key={p.id}>
             <h2>{p.name}</h2>
             {p.description && (
-              <p className="plan-description">{p.description}</p>
+              <RichText className="plan-description" source={p.description} />
             )}
+            {p.renewals_paused && <small>已暂停续费</small>}
             <strong>{bytes(p.traffic_bytes)}</strong>
             <p>
               {p.device_limit
@@ -1001,11 +1008,7 @@ export function StorePage() {
             </p>
             <button
               className="primary"
-              disabled={
-                !Object.entries(p.prices || {}).some(
-                  ([k, v]) => k !== "reset" && v != null,
-                )
-              }
+              disabled={!Object.keys(p.prices).length}
               onClick={() => P(p)}
             >
               选择套餐

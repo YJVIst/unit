@@ -63,6 +63,16 @@ try:
  # An unlisted plan remains renewable; disabled plans cannot be charged.
  def update_plan(**changes):
   p=next(v for v in a.call('/admin/plans')[0]['items'] if v['id']==pid);b={k:p[k] for k in ['name','description','price_cents','duration_days','traffic_bytes','enabled','listed','prices','version','device_limit']};a.call('/admin/plans/'+str(pid),'PUT',b|changes)
+ for listed in (True,False):
+  gid=seed(hours=48);setting();order=c.call('/orders','POST',{'plan_id':pid,'cycle':'monthly','idempotency':str(uuid.uuid4())})[0]
+  update_plan(listed=listed,renewals_paused=True)
+  assert sql(f"SELECT status FROM orders WHERE id={order['id']}")=='cancelled'
+  before=count();expiry=sql(f"SELECT expires_at FROM grants WHERE id={gid}")
+  c.call('/orders/quote','POST',{'plan_id':pid,'cycle':'quarterly'},400)
+  c.call('/orders/'+str(order['id'])+'/pay','POST',{},400)
+  run('paused');assert count()==before and c.call('/wallet')[0]['balance_cents']==3000
+  assert sql(f"SELECT expires_at FROM grants WHERE id={gid}")==expiry
+  update_plan(renewals_paused=False);c.call('/orders/quote','POST',{'plan_id':pid,'cycle':'monthly'})
  gid=seed();setting();update_plan(listed=False);run('renewed');n=count()
  gid=seed();setting();update_plan(enabled=False);run('unavailable');assert count()==n and c.call('/wallet')[0]['balance_cents']==3000;update_plan(enabled=True)
  gid=seed(0);update_plan(prices={'monthly':0,'quarterly':2500});setting();run('renewed');assert c.call('/wallet')[0]['balance_cents']==0;assert next(o for o in c.call('/orders')[0]['items'] if o['auto_renew'])['amount_cents']==0;update_plan(prices={'monthly':1000,'quarterly':2500})

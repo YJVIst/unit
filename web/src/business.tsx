@@ -1,4 +1,6 @@
+import { RichText } from "./rich-text";
 import { PurchaseModal } from "./operations";
+import { planCycles, storePrices } from "./plan-prices";
 import { PageSize, usePageSize } from "./pagination";
 export { WalletPage } from "./wallet";
 
@@ -14,12 +16,7 @@ import {
   useData,
 } from "./network";
 export const cycles: Record<string, string> = {
-  monthly: "月付",
-  quarterly: "季付",
-  half_yearly: "半年付",
-  yearly: "年付",
-  one_time: "一次性",
-  reset: "重置流量",
+  ...planCycles,
   once: "一次性",
 };
 const money = (n: number) => "¥" + (n / 100).toFixed(2);
@@ -300,17 +297,22 @@ export function OrdersPage() {
 export function StorePage() {
   const data = useData<Row>("/subscription"),
     [plan, P] = useState<Row | null>(null);
+  const availablePlans = data.data?.plans.map((p: Row) => ({
+    ...p,
+    prices: storePrices(p.prices, p.id, data.data?.grant, p.renewals_paused),
+  }));
   return (
     <>
       <Heading title="购买套餐" sub="续费只延长有效期，不重置流量。" />
       <Message text={data.error} />
       <div className="plan-grid">
-        {data.data?.plans.map((p: Row) => (
+        {availablePlans?.map((p: Row) => (
           <section className="card plan-card" key={p.id}>
             <h2>{p.name}</h2>
             {p.description && (
-              <p className="plan-description">{p.description}</p>
+              <RichText className="plan-description" source={p.description} />
             )}
+            {p.renewals_paused && <small>已暂停续费</small>}
             <strong>{bytes(p.traffic_bytes)}</strong>
             <p>
               {p.device_limit
@@ -319,11 +321,7 @@ export function StorePage() {
             </p>
             <button
               className="primary"
-              disabled={
-                !Object.entries(p.prices || {}).some(
-                  ([k, v]) => k !== "reset" && v != null,
-                )
-              }
+              disabled={!Object.keys(p.prices).length}
               onClick={() => P(p)}
             >
               选择套餐

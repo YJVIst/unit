@@ -1,3 +1,4 @@
+import { storePrices } from "../plan-prices";
 import {
   Activity,
   Copy,
@@ -198,9 +199,8 @@ function AssignOrder({ user, close }: { user: Row; close: () => void }) {
     [busy, B] = useState(false),
     [key] = useState(() => crypto.randomUUID());
   const selected = plans.data?.items.find((p: Row) => p.id === Number(plan));
-  const options = Object.entries(selected?.prices || {}).filter(
-    ([k, v]) =>
-      v != null && (k !== "reset" || user.grant?.plan_id === Number(plan)),
+  const options = Object.entries(
+    storePrices(selected?.prices || {}, Number(plan), user.grant, selected?.renewals_paused),
   );
   useEffect(() => {
     let active = true;

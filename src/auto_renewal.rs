@@ -41,7 +41,7 @@ pub async fn get(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
             .bind(a.user.id)
             .fetch_optional(&mut *tx)
             .await?;
-    let g = sqlx::query("SELECT g.*,p.name,p.prices,p.enabled AS plan_enabled FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=$1 AND g.enabled AND NOT g.one_time AND g.expires_at>now() FOR UPDATE OF g").bind(a.user.id).fetch_optional(&mut *tx).await?;
+    let g = sqlx::query("SELECT g.*,p.name,p.prices,p.renewals_paused FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=$1 AND g.enabled AND NOT g.one_time AND g.expires_at>now() FOR UPDATE OF g").bind(a.user.id).fetch_optional(&mut *tx).await?;
     let mut result = pref.unwrap_or(
         json!({"enabled":false,"cycle":"monthly","version":0,"status":"disabled","message":""}),
     );
@@ -55,7 +55,7 @@ pub async fn get(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     if let Some(g) = g {
         let plan: i64 = g.get("plan_id");
         let expiry: DateTime<Utc> = g.get("expires_at");
-        result["plan"] = json!({"id":plan,"name":g.get::<String,_>("name"),"prices":g.get::<Value,_>("prices"),"expires_at":expiry,"scheduled_at":expiry-Duration::days(1)});
+        result["plan"] = json!({"id":plan,"name":g.get::<String,_>("name"),"prices":g.get::<Value,_>("prices"),"renewals_paused":g.get::<bool,_>("renewals_paused"),"expires_at":expiry,"scheduled_at":expiry-Duration::days(1)});
         let cycle = result["cycle"].as_str().unwrap_or("monthly");
         match billing::quote(&s, &mut tx, a.user.id, &buy(plan, cycle)).await {
             Ok(q) => {
@@ -138,7 +138,7 @@ async fn attempt(s: &App, uid: i64) -> Api<()> {
     billing::lock(&mut tx).await?;
     let pref = sqlx::query("SELECT r.*,u.email,u.name,u.balance_cents FROM auto_renewals r JOIN users u ON u.id=r.user_id WHERE r.user_id=$1 AND r.enabled AND u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL FOR UPDATE OF r").bind(uid).fetch_optional(&mut *tx).await?;
     let Some(pref) = pref else { return Ok(()) };
-    let g = sqlx::query("SELECT g.*,p.name FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=$1 AND g.enabled FOR UPDATE OF g").bind(uid).fetch_optional(&mut *tx).await?;
+    let g = sqlx::query("SELECT g.*,p.name,p.renewals_paused FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=$1 AND g.enabled FOR UPDATE OF g").bind(uid).fetch_optional(&mut *tx).await?;
     let now = Utc::now();
     let Some(g) = g else {
         state(
@@ -179,6 +179,11 @@ async fn attempt(s: &App, uid: i64) -> Api<()> {
             Some(plan),
         )
         .await?;
+        tx.commit().await?;
+        return Ok(());
+    }
+    if g.get::<bool, _>("renewals_paused") {
+        state(&mut tx, uid, "paused", "该套餐已暂停续费", expiry, Some(expiry), Some(plan)).await?;
         tx.commit().await?;
         return Ok(());
     }

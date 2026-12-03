@@ -75,7 +75,7 @@ try:
  for idx,line in enumerate(uris):
   u=urllib.parse.urlsplit(line);q=urllib.parse.parse_qs(u.query,keep_blank_values=True);assert u.scheme=='anytls' and urllib.parse.unquote(u.username)==password and q['insecure']==[str(idx)] and urllib.parse.unquote(u.fragment)==f'通用 # 名称%20 / {idx} · {nodes[idx]}'
  assert urllib.parse.urlsplit(uris[1]).hostname=='2001:db8::1';assert raw(oldurl+'?format=general')[0]==encoded
- assert a.call(f'/admin/users/{uid}/subscription')[0]['url']==oldurl+'?format=base64'
+ assert a.call(f'/admin/users/{uid}/subscription')[0]['url']==oldurl
  rotated=a.call(f'/admin/users/{uid}/rotate','POST',confirm(uid))[0];raw(oldurl+'?format=base64',404);newurl=rotated['url'].split('?')[0];newwire=json.loads(raw(newurl+'?format=sing-box')[0]);assert newwire['outbounds'][1]['password']!=password and len({x['password'] for x in newwire['outbounds'] if x['type']=='anytls'})==1
  passed('admin credential rotation invalidates old URLs; Base64 AnyTLS URI parsing, IPv6, Unicode, TLS flags and shared user credential')
  # New quota generation rejects stale reset requests and isolates delayed reports.

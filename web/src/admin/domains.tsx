@@ -5,6 +5,7 @@ type Domain = {
   id: number;
   origin: string;
   enabled: boolean;
+  for_links: boolean;
   checked_at: string | null;
   dns_ok: boolean;
   https_ok: boolean;
@@ -33,6 +34,7 @@ export function DomainSettings() {
       P("");
     }
   }
+  const selected = data.data?.domains.find((d) => d.for_links);
   return (
     <section className="card settings-business">
       <h2>绑定域名</h2>
@@ -40,9 +42,18 @@ export function DomainSettings() {
       <Field label="主站网址">
         <input readOnly value={data.data?.primary || ""} />
       </Field>
-      <p className="muted">
-        通知和订阅链接使用主站网址。其他访问域名使用同一套账户和数据，首次访问需重新登录。
-      </p>
+      <Field label="通知和订阅链接站点">
+        <input readOnly value={selected?.origin || data.data?.primary || ""} />
+      </Field>
+      {selected && (
+        <button
+          className="secondary"
+          disabled={busy}
+          onClick={() => act("/admin/domains/0/links", "PUT")}
+        >
+          恢复使用主站网址
+        </button>
+      )}
       <form
         className="stack-form"
         onSubmit={async (e) => {
@@ -101,6 +112,15 @@ export function DomainSettings() {
             )}
             {d.detail && <p className="domain-detail">{d.detail}</p>}
             <div className="row-actions domain-actions">
+              <button
+                className="secondary"
+                disabled={
+                  busy || d.for_links || !d.enabled || !d.dns_ok || !d.https_ok
+                }
+                onClick={() => act(`/admin/domains/${d.id}/links`, "PUT")}
+              >
+                {d.for_links ? "当前通知和订阅站点" : "用于通知和订阅链接"}
+              </button>
               <button
                 className="secondary"
                 disabled={busy}

@@ -1,6 +1,6 @@
 [package]
 name = "astriva"
-version = "0.24.9"
+version = "0.24.10"
 edition = "2024"
 license = "MIT"
 

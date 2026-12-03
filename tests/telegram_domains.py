@@ -102,12 +102,17 @@ try:
   a.call('/admin/domains','POST',{'origin':name},400)
  row=a.call('/admin/domains','POST',{'origin':'Alias.Example.test/'})[0]['domains'][0];did=row['id'];assert row['origin']=='https://alias.example.test' and not row['enabled']
  a.call('/admin/domains','POST',{'origin':'alias.example.test'},400);a.call('/admin/domains/'+str(did),'PUT',{'enabled':True},400)
+ a.call(f'/admin/domains/{did}/links','PUT',{},400)
  a.call('/profile','PATCH',{'name':'No'},403,{'Origin':row['origin']})
  # Simulate completed trusted transport check, then exercise actual middleware/session/CSRF boundaries.
  sql(f"UPDATE site_domains SET dns_ok=true,https_ok=true,checked_at=now() WHERE id={did}");a.call('/admin/domains/'+str(did),'PUT',{'enabled':True})
+ assert a.call(f'/admin/domains/{did}/links','PUT',{})[0]['domains'][0]['for_links']
+ preview={'subject':'Link','body':'{{url}}','enabled':True}
+ assert row['origin']+'/app' in a.call('/admin/mail-templates/notice/preview','POST',preview)[0]['text']
  a.call('/profile','PATCH',{'name':'Alias admin'},headers={'Origin':row['origin']});a.call('/profile','PATCH',{'name':'No'},403,{'Origin':'https://evil.example.test'})
  a.call('/profile','PATCH',{'name':'No'},403,{'Origin':row['origin'],'X-CSRF-Token':'wrong'})
  a.call('/admin/domains/'+str(did),'PUT',{'enabled':False});a.call('/profile','PATCH',{'name':'No'},403,{'Origin':row['origin']});a.call('/admin/domains/'+str(did),'DELETE')
+ assert origin+'/app' in a.call('/admin/mail-templates/notice/preview','POST',preview)[0]['text']
  proof=Client().call('/domain-probe?nonce='+'a'*64)[0];assert len(proof['proof'])==64;Client().call('/domain-probe?nonce=no',status=400)
  passed('domain normalization, duplicate rejection, verification prerequisite, enabled-origin writes with CSRF, revocation and keyed instance proof')
  # SQL-backed pagination counts and boundary validation, independent of current fixture row count.

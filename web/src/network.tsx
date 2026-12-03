@@ -1,3 +1,4 @@
+import { storePrices } from "./plan-prices";
 import { AlertCircle, ArrowUpRight, Network, X } from "lucide-react";
 import React, {
   createContext,
@@ -157,6 +158,7 @@ export function Modal({
   );
 }
 export function Toggle({
+  disabled = false,
   label,
   on,
   set,
@@ -165,6 +167,7 @@ export function Toggle({
   label: string;
   on: boolean;
   set: (v: boolean) => void;
+  disabled?: boolean;
   hint?: string;
 }) {
   return (
@@ -176,6 +179,7 @@ export function Toggle({
       <button
         type="button"
         role="switch"
+        disabled={disabled}
         aria-label={label}
         aria-checked={on}
         className={"toggle " + (on ? "on" : "")}
@@ -226,7 +230,6 @@ type Plan = {
   name: string;
   description: string;
   price_cents: number;
-  duration_days: number;
   traffic_bytes: number;
   enabled: boolean;
 };
@@ -234,7 +237,8 @@ type Grant = {
   plan_id: number;
   prices: Record<string, number>;
   next_reset_at: string;
-  one_time?: boolean;
+  one_time: boolean;
+  renewals_paused: boolean;
   id: number;
   user_id: number;
   user_name: string;
@@ -388,13 +392,13 @@ export function SubscriptionPage() {
                     <button
                       className="primary"
                       disabled={
-                        !Object.entries(g.prices || {}).some(
+                        g.renewals_paused || !Object.entries(g.prices || {}).some(
                           ([k, v]) => k !== "reset" && v != null,
                         )
                       }
                       onClick={() => P("")}
                     >
-                      续费订阅
+                      {g.renewals_paused ? "已暂停续费" : "续费订阅"}
                     </button>
                   )}
                   <button
@@ -472,7 +476,7 @@ export function SubscriptionPage() {
           plan={{
             id: g.plan_id,
             name: g.plan_name,
-            prices: g.prices,
+            prices: storePrices(g.prices, g.plan_id, g, g.renewals_paused),
             one_time: g.one_time,
           }}
           cycle={purchase}

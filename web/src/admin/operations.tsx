@@ -1,8 +1,7 @@
+import { RichText, RichTextPreview } from "../rich-text";
 import {
   BookOpen,
   ChevronRight,
-  Copy,
-  Download,
   Mail,
   Moon,
   Plus,
@@ -26,6 +25,7 @@ import { usePageSize } from "../pagination";
 import { fromLocalTime, localTime } from "../time";
 import { WithdrawalReview } from "./wallet";
 import { MailNotice } from "./mail-notice";
+import { planCycles as cycles } from "../plan-prices";
 type Row = Record<string, any>;
 function Toggle({
   label,
@@ -39,14 +39,6 @@ function Toggle({
   return <BaseToggle label={label} on={checked} set={onChange} />;
 }
 export const money = (n: number) => "¥" + (n / 100).toFixed(2);
-const cycles: Record<string, string> = {
-  monthly: "月付",
-  quarterly: "季付",
-  half_yearly: "半年付",
-  yearly: "年付",
-  one_time: "一次性",
-  reset: "重置流量",
-};
 const go = (path: string) => {
   history.pushState({}, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -741,70 +733,6 @@ export function CheckoutPage() {
     </>
   );
 }
-export function SubscriptionClients({ url }: { url: string }) {
-  const [message, M] = useState("");
-  const items = [
-    ["base64", "通用 Base64", "base64"],
-    ["clash", "Clash（Meta 内核）", "clash"],
-    ["mihomo", "Clash Meta / Mihomo", "clashmeta"],
-    ["clash-verge", "Clash Verge Rev", "clash"],
-    ["clash-meta-android", "Clash Meta for Android", "clash"],
-    ["sing-box", "sing-box", "sing-box"],
-    ["v2rayng", "v2rayNG", "v2rayng"],
-    ["v2rayn", "v2rayN（Windows）", "v2rayn"],
-    ["xray", "Xray JSON", "xray"],
-    ["stash", "Stash", "stash"],
-    ["surge", "Surge", "surge"],
-    ["egern", "Egern", "egern"],
-    ["surfboard", "Surfboard", "surfboard"],
-  ];
-  return (
-    <section className="client-subscriptions" aria-label="客户端订阅">
-      <h3>客户端订阅</h3>
-      {items.map(([id, name, format]) => {
-        const link = url + "?format=" + format;
-        return (
-          <div className="client-subscription-row" key={id}>
-            <Field label={name + " 订阅链接"}>
-              <input
-                readOnly
-                value={link}
-                onFocus={(e) => e.currentTarget.select()}
-              />
-            </Field>
-            <div className="client-subscription-actions">
-              <button
-                className="secondary"
-                aria-label={"复制 " + name + " 订阅链接"}
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(link);
-                    M("已复制 " + name + " 订阅链接");
-                  } catch {
-                    M("请选中输入框内容复制");
-                  }
-                }}
-              >
-                <Copy size={16} />
-                复制
-              </button>
-              <a
-                className="secondary"
-                href={link}
-                download
-                aria-label={"下载 " + name + " 配置"}
-              >
-                <Download size={16} />
-                下载
-              </a>
-            </div>
-          </div>
-        );
-      })}
-      <Message text={message} good />
-    </section>
-  );
-}
 export function EmailChange() {
   const api = useContext(Context),
     [email, E] = useState(""),
@@ -1337,9 +1265,7 @@ export function DocumentsPage({ admin = false }: { admin?: boolean }) {
       </div>
       {view && (
         <Modal title={view.title} close={() => V(null)}>
-          <div className="document-body">
-            {view.body.replaceAll("\\n", "\n")}
-          </div>
+          <RichText className="document-body" source={view.body} />
         </Modal>
       )}
       {edit && (
@@ -1376,7 +1302,7 @@ export function DocumentsPage({ admin = false }: { admin?: boolean }) {
                 onChange={(e) => S({ ...edit, title: e.target.value })}
               />
             </Field>
-            <Field label="文档正文（纯文本）">
+            <Field label="文档正文" hint="支持 Markdown 和 HTML 排版。">
               <textarea
                 required
                 rows={14}
@@ -1385,6 +1311,7 @@ export function DocumentsPage({ admin = false }: { admin?: boolean }) {
                 onChange={(e) => S({ ...edit, body: e.target.value })}
               />
             </Field>
+            <RichTextPreview label="预览正文" source={edit.body} />
             <Field label="显示顺序">
               <input
                 type="number"
@@ -1423,6 +1350,7 @@ export function PaymentsPage() {
               name: "支付宝",
               type: "alipay",
               gateway: "",
+              callback_domain: "",
               pid: "",
               secret: "",
               enabled: true,
@@ -1449,6 +1377,11 @@ export function PaymentsPage() {
             <p>商户 ID：{m.pid}</p>
             <p>支付手续费：{(m.fee_bps || 0) / 100}%</p>
             <p className="mono wrap">{m.gateway}</p>
+            {m.callback_domain && (
+              <p className="mono wrap">
+                回调入口：{m.callback_domain}/payment/notify
+              </p>
+            )}
             <button
               className="secondary"
               onClick={() =>
@@ -1471,7 +1404,10 @@ export function PaymentsPage() {
           alipay，微信对应
           wxpay。取消或超时后余额锁定自动退回；超时后到账的款项转入用户余额，不会重复开通套餐。
         </p>
-        <p>回调入口：{location.origin}/payment/notify</p>
+        <p>
+          支付网关通过 /payment/notify
+          通知本站到账。回调域名留空时使用站点主域名。
+        </p>
       </section>
       {f && (
         <Modal title="易支付配置" close={() => S(null)}>
@@ -1496,6 +1432,7 @@ export function PaymentsPage() {
                   name,
                   type,
                   gateway,
+                  callback_domain: f.callback_domain ?? "",
                   pid,
                   secret,
                   enabled,
@@ -1541,6 +1478,17 @@ export function PaymentsPage() {
                 placeholder="https://商户接口域名/submit.php"
                 value={f.gateway}
                 onChange={(e) => S({ ...f, gateway: e.target.value })}
+              />
+            </Field>
+            <Field
+              label="支付回调域名"
+              hint="可选。域名需通过 HTTPS 将 /payment/notify 转发到本面板。"
+            >
+              <input
+                inputMode="url"
+                placeholder="pay.example.com"
+                value={f.callback_domain ?? ""}
+                onChange={(e) => S({ ...f, callback_domain: e.target.value })}
               />
             </Field>
             <Field label="商户 ID">
@@ -1611,6 +1559,7 @@ export function CouponsPage() {
               kind: "first_month",
               discount_bps: 1000,
               plan_ids: [],
+              cycles: [],
               max_uses: 100,
               per_user: 1,
               starts_at: new Date().toISOString(),
@@ -1653,6 +1602,11 @@ export function CouponsPage() {
                         : c.kind === "renewal_recurring"
                           ? "续费优惠 · 长期"
                           : "长期优惠"}
+                    <small>
+                      {c.cycles?.length
+                        ? c.cycles.map((k: string) => cycles[k]).join("、")
+                        : "全部适用周期"}
+                    </small>
                   </td>
                   <td>{c.discount_bps / 100}%</td>
                   <td>
@@ -1797,6 +1751,45 @@ export function CouponsPage() {
                   {p.name}
                 </label>
               ))}
+            </fieldset>
+            <fieldset className="plan-bindings">
+              <legend>适用周期（不选表示全部适用周期）</legend>
+              {Object.entries(cycles)
+                .filter(([key]) => key !== "reset")
+                .map(([key, label]) => {
+                  const checked = f.cycles.includes(key);
+                  const offered =
+                    !f.plan_ids.length ||
+                    plans.data?.items.some(
+                      (p: Row) =>
+                        f.plan_ids.includes(p.id) && p.prices?.[key] != null,
+                    );
+                  return (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={
+                          !checked &&
+                          (!offered ||
+                            (key === "one_time" && f.kind !== "recurring"))
+                        }
+                        onChange={(e) =>
+                          S({
+                            ...f,
+                            cycles: e.target.checked
+                              ? [...f.cycles, key]
+                              : f.cycles.filter((c: string) => c !== key),
+                          })
+                        }
+                      />
+                      {label}
+                    </label>
+                  );
+                })}
+              <small>
+                套餐和周期须同时匹配。一次性购买可用长期优惠，仅抵扣本单。
+              </small>
             </fieldset>
             <Toggle
               label="启用优惠券"

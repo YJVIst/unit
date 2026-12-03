@@ -144,6 +144,9 @@ pub(crate) async fn quote(_s: &App, tx: &mut Tx<'_>, uid: i64, b: &Buy) -> Api<Q
         "new"
     };
     let prices: Value = p.get("prices");
+    if kind == "renew" && p.get::<bool, _>("renewals_paused") {
+        return Err(bad("该套餐已暂停续费"));
+    }
     let base = prices[&b.cycle]
         .as_i64()
         .ok_or_else(|| bad("该套餐未提供此周期价格"))?;
@@ -158,8 +161,8 @@ pub(crate) async fn quote(_s: &App, tx: &mut Tx<'_>, uid: i64, b: &Buy) -> Api<Q
         None
     };
     let inherited_coupon = if let Some(id) = inherited {
-        sqlx::query("SELECT * FROM coupons WHERE id=$1 AND enabled AND kind IN ('recurring','renewal_recurring') AND (cardinality(plan_ids)=0 OR $2=ANY(plan_ids)) FOR UPDATE")
-            .bind(id).bind(b.plan_id).fetch_optional(&mut **tx).await?
+        sqlx::query("SELECT * FROM coupons WHERE id=$1 AND enabled AND kind IN ('recurring','renewal_recurring') AND (cardinality(plan_ids)=0 OR $2=ANY(plan_ids)) AND (cardinality(cycles)=0 OR $3=ANY(cycles)) FOR UPDATE")
+            .bind(id).bind(b.plan_id).bind(&b.cycle).fetch_optional(&mut **tx).await?
     } else {
         None
     };
@@ -187,6 +190,7 @@ pub(crate) async fn quote(_s: &App, tx: &mut Tx<'_>, uid: i64, b: &Buy) -> Api<Q
         let recurring = matches!(category.as_str(), "recurring" | "renewal_recurring");
         let renewal = recurring && inherited == Some(cid) && kind == "renew";
         let plans: Vec<i64> = c.get("plan_ids");
+        let cycles: Vec<String> = c.get("cycles");
         if reset
             || (one_time
                 && matches!(
@@ -196,6 +200,7 @@ pub(crate) async fn quote(_s: &App, tx: &mut Tx<'_>, uid: i64, b: &Buy) -> Api<Q
             || (matches!(category.as_str(), "renewal" | "renewal_recurring") && kind != "renew")
             || !c.get::<bool, _>("enabled")
             || !plans.is_empty() && !plans.contains(&b.plan_id)
+            || !cycles.is_empty() && !cycles.contains(&b.cycle)
             || !renewal
                 && (c.get::<DateTime<Utc>, _>("starts_at") > Utc::now()
                     || c.get::<DateTime<Utc>, _>("expires_at") <= Utc::now())
@@ -417,7 +422,8 @@ pub(crate) async fn applicable(tx: &mut Tx<'_>, o: &PgRow) -> Api<bool> {
         return Ok(false);
     };
     let ok: bool = sqlx::query_scalar(
-        "SELECT u.enabled AND p.enabled AND (p.listed OR $3 IN('renew','reset')) FROM users u CROSS JOIN plans p WHERE u.id=$1 AND p.id=$2",
+        "SELECT u.enabled AND p.enabled AND (p.listed OR $3 IN('renew','reset'))
+         AND ($3 <> 'renew' OR NOT p.renewals_paused) FROM users u CROSS JOIN plans p WHERE u.id=$1 AND p.id=$2",
     )
     .bind(uid)
     .bind(plan)
@@ -434,6 +440,15 @@ pub(crate) async fn applicable(tx: &mut Tx<'_>, o: &PgRow) -> Api<bool> {
     let gid = g.as_ref().map(|g| g.get::<i64, _>("id"));
     if !ok || gid != o.get::<Option<i64>, _>("expected_grant") {
         return Ok(false);
+    }
+    // An administrator can switch a grant's billing mode without replacing its ID.
+    if o.get::<i32, _>("months") > 0 {
+        let extends_current = g.as_ref().is_some_and(|g| {
+            g.get::<i64, _>("plan_id") == plan && !g.get::<bool, _>("one_time")
+        });
+        if extends_current != (o.get::<String, _>("kind") == "renew") {
+            return Ok(false);
+        }
     }
     let credit = o.get::<i64, _>("credit_cents");
     if credit == 0 {
@@ -506,16 +521,17 @@ pub(crate) async fn fulfill(s: &App, tx: &mut Tx<'_>, o: &PgRow) -> Api<()> {
             .ok_or_else(|| bad("到期时间超出范围"))?
     };
     let coupon_kind: Option<String> = o.get("coupon_kind");
-    let recurring: Option<i64> = if reset || (same && coupon_kind.as_deref() == Some("renewal")) {
-        g.as_ref().and_then(|g| g.get("coupon_id"))
-    } else if matches!(
-        coupon_kind.as_deref(),
-        Some("recurring" | "renewal_recurring")
-    ) {
-        o.get("coupon_id")
-    } else {
-        None
-    };
+    let recurring: Option<i64> =
+        if reset || (same && matches!(coupon_kind.as_deref(), None | Some("renewal"))) {
+            g.as_ref().and_then(|g| g.get("coupon_id"))
+        } else if matches!(
+            coupon_kind.as_deref(),
+            Some("recurring" | "renewal_recurring")
+        ) {
+            o.get("coupon_id")
+        } else {
+            None
+        };
     let credit = if reset && one_time {
         o.get::<i64, _>("amount_cents")
     } else if reset {
@@ -546,15 +562,11 @@ pub(crate) async fn fulfill(s: &App, tx: &mut Tx<'_>, o: &PgRow) -> Api<()> {
         } else {
             now
         };
-        let (idx, next) = if one_time {
-            (0, never_expires())
-        } else {
-            crate::operations::next_reset(anchor, now, &operation_config(tx).await?.reset_mode)
-        };
+        let (idx, next) = grant_reset_schedule(tx, one_time, anchor, now).await?;
         sqlx::query("INSERT INTO grants(user_id,plan_id,quota_bytes,expires_at,reset_anchor,reset_index,next_reset_at,credit_cents,credit_start,credit_end,coupon_id,one_time) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$4,$10,$11)").bind(uid).bind(plan).bind(o.get::<i64,_>("quota_bytes")).bind(expiry).bind(anchor).bind(idx).bind(next).bind(credit).bind(now).bind(if reset{g.as_ref().and_then(|g|g.get::<Option<i64>,_>("coupon_id"))}else if one_time{None}else{recurring}).bind(one_time).execute(&mut **tx).await?;
     }
     if one_time {
-        sqlx::query("UPDATE auto_renewals SET enabled=false,status='disabled',message='一次性流量套餐无需自动续费',version=version+1 WHERE user_id=$1").bind(uid).execute(&mut **tx).await?;
+        disable_one_time_renewal(tx, uid).await?;
     }
     let mut commission: i64 = o.get("commission_cents");
     let id: i64 = o.get("id");
@@ -708,6 +720,7 @@ pub struct Method {
     name: String,
     r#type: String,
     gateway: String,
+    callback_domain: Option<String>,
     pid: String,
     secret: String,
     enabled: bool,
@@ -749,12 +762,20 @@ pub async fn save_method(
         url.set_path(&path)
     }
     b.gateway = url.to_string();
+    let callback_domain = match b.callback_domain.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(String::new()),
+        Some(domain) => Some(crate::domains::normalize(domain)?),
+    };
     let mut tx = s.db.begin().await?;
     if id == 0 {
         if b.secret.is_empty() {
             return Err(bad("请输入商户密钥"));
         }
-        sqlx::query("INSERT INTO payment_methods(name,type,gateway,pid,secret,enabled,fee_bps) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(b.name).bind(b.r#type).bind(b.gateway).bind(b.pid).bind(secrets::seal(&s,&b.secret)?).bind(b.enabled).bind(b.fee_bps.unwrap_or(0)).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO payment_methods(name,type,gateway,pid,secret,enabled,fee_bps,callback_domain) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+            .bind(b.name).bind(b.r#type).bind(b.gateway).bind(b.pid)
+            .bind(secrets::seal(&s, &b.secret)?).bind(b.enabled).bind(b.fee_bps.unwrap_or(0))
+            .bind(callback_domain.unwrap_or_default()).execute(&mut *tx).await?;
     } else {
         let old: String = sqlx::query_scalar(
             "SELECT secret FROM payment_methods WHERE id=$1 AND version=$2 FOR UPDATE",
@@ -769,7 +790,9 @@ pub async fn save_method(
         } else {
             secrets::seal(&s, &b.secret)?
         };
-        sqlx::query("UPDATE payment_methods SET name=$1,type=$2,gateway=$3,pid=$4,secret=$5,enabled=$6,fee_bps=COALESCE($8,fee_bps),version=version+1 WHERE id=$7").bind(b.name).bind(b.r#type).bind(b.gateway).bind(b.pid).bind(secret).bind(b.enabled).bind(id).bind(b.fee_bps).execute(&mut *tx).await?;
+        sqlx::query("UPDATE payment_methods SET name=$1,type=$2,gateway=$3,pid=$4,secret=$5,enabled=$6,fee_bps=COALESCE($8,fee_bps),callback_domain=COALESCE($9,callback_domain),version=version+1 WHERE id=$7")
+            .bind(b.name).bind(b.r#type).bind(b.gateway).bind(b.pid).bind(secret)
+            .bind(b.enabled).bind(id).bind(b.fee_bps).bind(callback_domain).execute(&mut *tx).await?;
     }
     auth::event(&mut tx, Some(a.user.id), "payment.configure", Some(id), "").await?;
     tx.commit().await?;
@@ -824,12 +847,16 @@ fn payment_fee(amount: i64, bps: i32) -> i64 {
 fn payment_url(s: &App, o: &PgRow, p: &PgRow) -> Api<String> {
     let c: Value = p.get("config");
     let key = secrets::open(s, c["secret"].as_str().ok_or_else(|| bad("支付配置损坏"))?)?;
+    let callback_origin = c["callback_domain"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .unwrap_or(&s.origin);
     let mut fields = BTreeMap::new();
     for (k, v) in [
         ("pid", c["pid"].as_str().unwrap().into()),
         ("type", c["type"].as_str().unwrap().into()),
         ("out_trade_no", p.get::<String, _>("external_number")),
-        ("notify_url", format!("{}/payment/notify", s.origin)),
+        ("notify_url", format!("{callback_origin}/payment/notify")),
         (
             "return_url",
             format!("{}/app/orders?payment=return", s.origin),
@@ -1132,6 +1159,7 @@ pub struct Coupon {
     kind: String,
     discount_bps: i32,
     plan_ids: Vec<i64>,
+    cycles: Option<Vec<String>>,
     max_uses: i32,
     per_user: i32,
     starts_at: DateTime<Utc>,
@@ -1169,6 +1197,35 @@ pub async fn save_coupon(
     }
     let mut tx = s.db.begin().await?;
     lock(&mut tx).await?;
+    let mut cycles = match b.cycles {
+        Some(cycles) => cycles,
+        None if id == 0 => Vec::new(),
+        None => sqlx::query_scalar("SELECT cycles FROM coupons WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| bad("优惠券不存在"))?,
+    };
+    cycles.sort();
+    cycles.dedup();
+    if cycles.iter().any(|cycle| {
+        !matches!(
+            cycle.as_str(),
+            "monthly" | "quarterly" | "half_yearly" | "yearly" | "one_time"
+        )
+    }) {
+        return Err(bad("优惠券适用周期无效"));
+    }
+    if b.kind != "recurring" && cycles.iter().any(|cycle| cycle == "one_time") {
+        return Err(bad("首月券和续费券仅适用于周期套餐"));
+    }
+    if b.enabled && !b.plan_ids.is_empty() {
+        let offered: Vec<String> = sqlx::query_scalar("SELECT DISTINCT cycle FROM plans CROSS JOIN LATERAL jsonb_object_keys(prices) AS p(cycle) WHERE id=ANY($1) AND NOT deleted AND cycle <> 'reset' AND (cycle <> 'one_time' OR $2 = 'recurring')")
+            .bind(&b.plan_ids).bind(&b.kind).fetch_all(&mut *tx).await?;
+        if offered.is_empty() || cycles.iter().any(|cycle| !offered.contains(cycle)) {
+            return Err(bad("请为所选套餐选择可购买且适用于此券的周期"));
+        }
+    }
     let duplicate: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coupons WHERE code=$1 AND id<>$2)")
             .bind(&b.code)
@@ -1179,9 +1236,12 @@ pub async fn save_coupon(
         return Err(bad("优惠码已存在"));
     }
     if id == 0 {
-        sqlx::query("INSERT INTO coupons(code,name,kind,discount_bps,plan_ids,max_uses,per_user,starts_at,expires_at,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)").bind(b.code).bind(b.name).bind(b.kind).bind(b.discount_bps).bind(b.plan_ids).bind(b.max_uses).bind(b.per_user).bind(b.starts_at).bind(b.expires_at).bind(b.enabled).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO coupons(code,name,kind,discount_bps,plan_ids,max_uses,per_user,starts_at,expires_at,enabled,cycles) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)").bind(b.code).bind(b.name).bind(b.kind).bind(b.discount_bps).bind(b.plan_ids).bind(b.max_uses).bind(b.per_user).bind(b.starts_at).bind(b.expires_at).bind(b.enabled).bind(cycles).execute(&mut *tx).await?;
     } else {
-        sqlx::query("UPDATE coupons SET code=$1,name=$2,kind=$3,discount_bps=$4,plan_ids=$5,max_uses=$6,per_user=$7,starts_at=$8,expires_at=$9,enabled=$10 WHERE id=$11").bind(b.code).bind(b.name).bind(b.kind).bind(b.discount_bps).bind(b.plan_ids).bind(b.max_uses).bind(b.per_user).bind(b.starts_at).bind(b.expires_at).bind(b.enabled).bind(id).execute(&mut *tx).await?;
+        let changed = sqlx::query("UPDATE coupons SET code=$1,name=$2,kind=$3,discount_bps=$4,plan_ids=$5,max_uses=$6,per_user=$7,starts_at=$8,expires_at=$9,enabled=$10,cycles=$12 WHERE id=$11").bind(b.code).bind(b.name).bind(b.kind).bind(b.discount_bps).bind(b.plan_ids).bind(b.max_uses).bind(b.per_user).bind(b.starts_at).bind(b.expires_at).bind(b.enabled).bind(id).bind(cycles).execute(&mut *tx).await?;
+        if changed.rows_affected() == 0 {
+            return Err(bad("优惠券不存在"));
+        }
     }
     auth::event(&mut tx, Some(a.user.id), "coupon.save", Some(id), "").await?;
     tx.commit().await?;
@@ -1214,6 +1274,35 @@ pub fn never_expires() -> DateTime<Utc> {
     DateTime::parse_from_rfc3339("9999-12-31T00:00:00Z")
         .unwrap()
         .with_timezone(&Utc)
+}
+
+pub(crate) fn one_time_only(prices: &Value) -> bool {
+    prices["one_time"].is_number()
+        && !["monthly", "quarterly", "half_yearly", "yearly"]
+            .iter()
+            .any(|&cycle| prices[cycle].is_number())
+}
+
+pub(crate) async fn grant_reset_schedule(
+    tx: &mut Tx<'_>,
+    one_time: bool,
+    anchor: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Api<(i32, DateTime<Utc>)> {
+    if one_time {
+        return Ok((0, never_expires()));
+    }
+    Ok(crate::operations::next_reset(
+        anchor,
+        now,
+        &operation_config(tx).await?.reset_mode,
+    ))
+}
+
+pub(crate) async fn disable_one_time_renewal(tx: &mut Tx<'_>, uid: i64) -> Api<()> {
+    sqlx::query("UPDATE auto_renewals SET enabled=false,status='disabled',message='一次性流量套餐无需自动续费',version=version+1 WHERE user_id=$1")
+        .bind(uid).execute(&mut **tx).await?;
+    Ok(())
 }
 
 #[cfg(test)]

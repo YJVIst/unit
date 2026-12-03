@@ -25,7 +25,7 @@ try:
  assert catalog()==[]
  edit(listed=True)
  item,=catalog()
- assert set(item)=={'id','name','description','traffic_bytes','device_limit','prices'}
+ assert set(item)=={'id','name','description','traffic_bytes','device_limit','prices','renewals_paused'}
  assert item['description']==plan['description'] and item['prices']=={'monthly':1099,'yearly':9900,'one_time':0,'reset':250}
  edit(prices={**plan['prices'],'monthly':1299})
  assert catalog()[0]['prices']['monthly']==1299

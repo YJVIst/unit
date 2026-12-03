@@ -1,3 +1,4 @@
+import { RichText } from "./rich-text";
 import { useEffect, useState } from "react";
 import {
   ArrowDown,
@@ -33,6 +34,7 @@ type PublicPlan = {
   id: number;
   name: string;
   description: string;
+  renewals_paused: boolean;
   traffic_bytes: number;
   device_limit: number;
   prices: Record<string, number | undefined>;
@@ -52,8 +54,9 @@ function PlanCard({ plan }: { plan: PublicPlan }) {
           : "不限在线出口 IP"}
       </p>
       {plan.description && (
-        <p className="landing-plan-description">{plan.description}</p>
+        <RichText className="landing-plan-description" source={plan.description} />
       )}
+      {plan.renewals_paused && <small>已暂停续费</small>}
       <div className="landing-plan-pricing">
         {offers.length ? (
           <dl>
@@ -520,7 +523,7 @@ export function Landing({ site, signedIn }: { site: Site; signedIn: boolean }) {
               [
                 "03",
                 "导入，开始连接",
-                "选择客户端对应的订阅链接，按照使用文档完成导入。",
+                "复制通用订阅链接，导入客户端即可获取对应配置。",
               ],
             ].map(([n, title, body]) => (
               <article key={n}>
@@ -556,7 +559,7 @@ export function Landing({ site, signedIn }: { site: Site; signedIn: boolean }) {
             {[
               [
                 "如何获取我的订阅？",
-                "登录后进入「我的订阅」，在客户端订阅中选择对应格式并复制链接。订阅需要有效的套餐授权，请妥善保管链接，不要与他人分享。",
+                "登录后进入「我的订阅」，复制通用订阅链接并导入客户端。订阅需要有效的套餐授权，请妥善保管链接，不要与他人分享。",
               ],
               [
                 "可以在手机和电脑上使用吗？",

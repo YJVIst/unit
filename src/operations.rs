@@ -281,7 +281,9 @@ pub async fn documents(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
 pub async fn document(State(s): State<App>, h: HeaderMap, Path(id): Path<i64>) -> Api<Json<Value>> {
     let a = auth::require(&s, &h, false).await?;
     let item: Option<Value> =
-        sqlx::query_scalar("SELECT to_jsonb(d) FROM documents d WHERE id=$1 AND (published OR $2)")
+        sqlx::query_scalar("SELECT (to_jsonb(d)-'legacy_line_breaks') || jsonb_build_object('body',
+            CASE WHEN legacy_line_breaks THEN replace(body,chr(92)||'n',chr(10)) ELSE body END)
+            FROM documents d WHERE id=$1 AND (published OR $2)")
             .bind(id)
             .bind(a.user.role == "admin")
             .fetch_optional(&s.db)
@@ -312,7 +314,7 @@ pub async fn save_document(
     let id = if id == 0 {
         sqlx::query_scalar("INSERT INTO documents(title,body,published,sort_order) VALUES($1,$2,$3,$4) RETURNING id").bind(b.title).bind(b.body).bind(b.published).bind(b.sort_order).fetch_one(&mut *tx).await?
     } else {
-        sqlx::query("UPDATE documents SET title=$1,body=$2,published=$3,sort_order=$4,updated_at=now() WHERE id=$5").bind(b.title).bind(b.body).bind(b.published).bind(b.sort_order).bind(id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE documents SET title=$1,body=$2,published=$3,sort_order=$4,legacy_line_breaks=legacy_line_breaks AND body=$2,updated_at=now() WHERE id=$5").bind(b.title).bind(b.body).bind(b.published).bind(b.sort_order).bind(id).execute(&mut *tx).await?;
         id
     };
     auth::event(&mut tx, Some(a.user.id), "document.save", Some(id), "").await?;

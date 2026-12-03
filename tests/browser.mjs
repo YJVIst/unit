@@ -260,9 +260,12 @@ try {
   await admin.getByRole("button", { name: "创建套餐", exact: true }).click();
   await admin.getByLabel("套餐名称").fill("浏览器测试套餐");
   await admin.getByLabel("套餐流量（GB）").fill("12.5");
-  await admin.getByLabel("有效天数").fill("45");
+  await expect(admin.getByLabel("有效天数")).toHaveCount(0);
+  const quotaRow = admin.locator(".form-columns").filter({
+    has: admin.getByLabel("套餐流量（GB）"),
+  });
+  await quotaRow.getByLabel("连接设备限制", { exact: true }).fill("2");
   await admin.getByLabel("月付价格（元）").fill("10");
-  await admin.getByLabel("连接设备限制",{exact:true}).fill("2");
   await admin
     .getByRole("dialog")
     .getByRole("button", { name: "保存", exact: true })
@@ -343,7 +346,7 @@ try {
   await admin.getByRole("menuitem", {name:"用户设置",exact:true}).click();
   await admin.getByLabel("套餐计划",{exact:true}).selectOption({label:"浏览器测试套餐"});
   const expiryValue=await admin.getByLabel("到期时间",{exact:true}).inputValue();
-  expect(Math.abs(new Date(expiryValue).getTime()-Date.now()-45*86400000)).toBeLessThan(65000);
+  expect(Math.abs(new Date(expiryValue + "+08:00").getTime()-Date.now()-30*86400000)).toBeLessThan(65000);
   await admin.getByLabel("余额（元）",{exact:true}).fill("100");
   await admin.screenshot({path:path.join(output,"user-settings-drawer.png"),fullPage:true});
   await admin.getByRole("button",{name:"保存用户设置",exact:true}).click();
@@ -360,15 +363,12 @@ try {
   await expect(user.getByRole("columnheader",{name:"连接地址",exact:true})).toHaveCount(0);
   await expect(user.getByRole("columnheader",{name:"SNI",exact:true})).toHaveCount(0);
   const downloadPromise = user.waitForEvent("download");
-  await expect(user.locator(".client-subscription-row")).toHaveCount(5);
-  await user.getByRole("link", { name: "下载 sing-box 配置", exact: true }).click();
+  await expect(user.locator(".client-subscription-row")).toHaveCount(1);
+  await user.getByRole("link", { name: "下载通用订阅", exact: true }).click();
   const download = await downloadPromise;
-  await download.saveAs(path.join(output, "subscription.json"));
-  const exported = JSON.parse(
-    fs.readFileSync(path.join(output, "subscription.json"), "utf8"),
-  );
-  expect(exported.outbounds[1].type).toBe("anytls");
-  expect(exported.outbounds[1].tls.insecure).toBe(false);
+  await download.saveAs(path.join(output, "subscription.txt"));
+  const exported = Buffer.from(fs.readFileSync(path.join(output, "subscription.txt"), "utf8"), "base64").toString("utf8");
+  expect(exported).toContain("anytls://");
   await user.screenshot({
     path: path.join(output, "subscription-desktop.png"),
     fullPage: true,
@@ -521,7 +521,7 @@ try {
   await admin.getByRole('button',{name:'使用文档',exact:true}).click();
   await admin.getByRole('button',{name:'新增文档',exact:true}).click();
   await admin.getByLabel('文档标题',{exact:true}).fill('浏览器文档');
-  await admin.getByLabel('文档正文（纯文本）',{exact:true}).fill('这里是用户的操作教程。');
+  await admin.getByLabel('文档正文',{exact:true}).fill('这里是用户的操作教程。');
   await admin.getByRole('switch',{name:'发布给用户',exact:true}).click();
   await admin.getByRole('button',{name:'保存文档',exact:true}).click();
   await expect(admin.getByRole('dialog')).toHaveCount(0);
@@ -530,12 +530,14 @@ try {
   await expect(user.locator('.document-body')).toHaveCount(0);
   await expect(admin.locator('.document-body')).toHaveCount(0);
   await admin.locator('.document-row').filter({hasText:'浏览器文档'}).getByRole('button',{name:'编辑',exact:true}).click();
-  await expect(admin.getByLabel('文档正文（纯文本）',{exact:true})).toHaveValue('这里是用户的操作教程。');
-  await admin.getByLabel('文档正文（纯文本）',{exact:true}).fill('更新后的操作教程。');
+  await expect(admin.getByLabel('文档正文',{exact:true})).toHaveValue('这里是用户的操作教程。');
+  await admin.getByLabel('文档正文',{exact:true}).fill('## 操作教程\n\n**第一步** 和 <mark>第二步</mark>。');
   await admin.getByRole('button',{name:'保存文档',exact:true}).click();
   await expect(admin.getByRole('dialog')).toHaveCount(0);
   await user.getByRole('button',{name:'浏览器文档',exact:true}).click();
-  await expect(user.getByRole('dialog').locator('.document-body')).toHaveText('更新后的操作教程。');
+  await expect(user.getByRole('dialog').getByRole('heading',{name:'操作教程',exact:true})).toBeVisible();
+  await expect(user.locator('.document-body strong')).toHaveText('第一步');
+  await expect(user.locator('.document-body mark')).toHaveText('第二步');
   await user.screenshot({path:path.join(output,'document-reader.png'),fullPage:true});
   await user.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
   await expect(user.locator('.document-body')).toHaveCount(0);
@@ -616,7 +618,7 @@ try {
   await expect(admin.getByRole('heading',{name:'TA的订单',exact:true})).toBeVisible();await expect(admin.locator('tbody')).toContainText('created@example.test');
   await admin.getByRole('button',{name:'人工处理',exact:true}).click();await admin.getByLabel('收款凭证 / 商户交易号',{exact:true}).fill('BROWSER-AFF-001');await admin.getByLabel('处理原因',{exact:true}).fill('隔离测试确认收款');await admin.getByRole('button',{name:'确认处理',exact:true}).click();await expect(admin.getByRole('dialog')).toHaveCount(0);await expect(admin.locator('tbody')).toContainText('已支付');
   await admins.grantPermissions(['clipboard-read','clipboard-write']);
-  await actionFor('created@example.test','复制该用户订阅 URL');await expect(admin.getByLabel('该用户订阅 URL',{exact:true})).toHaveValue(/format=base64$/);const beforeRotate=await admin.getByLabel('该用户订阅 URL',{exact:true}).inputValue();expect((await admins.request.get(beforeRotate)).status()).toBe(200);await admin.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
+  await actionFor('created@example.test','复制该用户订阅 URL');await expect(admin.getByLabel('该用户订阅 URL',{exact:true})).toHaveValue(/\/subscribe\/[0-9a-f]{64}$/);const beforeRotate=await admin.getByLabel('该用户订阅 URL',{exact:true}).inputValue();expect((await admins.request.get(beforeRotate)).status()).toBe(200);await admin.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
   await actionFor('created@example.test','重置订阅与节点密码');await admin.getByRole('button',{name:'取消',exact:true}).click();expect((await admins.request.get(beforeRotate)).status()).toBe(200);
   await actionFor('created@example.test','重置订阅与节点密码');await admin.getByRole('button',{name:'确认重置订阅与节点密码',exact:true}).click();await expect(admin.getByRole('dialog')).toHaveCount(0);expect((await admins.request.get(beforeRotate)).status()).toBe(404);
   await actionFor('created@example.test','重置流量');await admin.getByRole('button',{name:'确认重置流量',exact:true}).click();await expect(admin.getByRole('dialog')).toHaveCount(0);await expect(admin.getByText('流量已重置，节点同步后生效。',{exact:true})).toBeVisible();

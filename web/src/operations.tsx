@@ -1,3 +1,4 @@
+import { RichText } from "./rich-text";
 import {
   BookOpen,
   ChevronRight,
@@ -22,6 +23,7 @@ import {
   useData,
 } from "./network";
 import { usePageSize } from "./pagination";
+import { planCycles as cycles } from "./plan-prices";
 import { WithdrawalReview } from "./wallet";
 type Row = Record<string, any>;
 function Toggle({
@@ -36,14 +38,6 @@ function Toggle({
   return <BaseToggle label={label} on={checked} set={onChange} />;
 }
 export const money = (n: number) => "¥" + (n / 100).toFixed(2);
-const cycles: Record<string, string> = {
-  monthly: "月付",
-  quarterly: "季付",
-  half_yearly: "半年付",
-  yearly: "年付",
-  one_time: "一次性",
-  reset: "重置流量",
-};
 const go = (path: string) => {
   history.pushState({}, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
@@ -587,21 +581,6 @@ export function SubscriptionClients({
   doh?: { enabled: boolean; status?: string; url?: string };
 }) {
   const [message, M] = useState("");
-  const items = [
-    ["base64", "通用 Base64", "base64"],
-    ["clash", "Clash（Meta 内核）", "clash"],
-    ["mihomo", "Clash Meta / Mihomo", "clashmeta"],
-    ["clash-verge", "Clash Verge Rev", "clash"],
-    ["clash-meta-android", "Clash Meta for Android", "clash"],
-    ["sing-box", "sing-box", "sing-box"],
-    ["v2rayng", "v2rayNG", "v2rayng"],
-    ["v2rayn", "v2rayN（Windows）", "v2rayn"],
-    ["xray", "Xray JSON", "xray"],
-    ["stash", "Stash", "stash"],
-    ["surge", "Surge", "surge"],
-    ["egern", "Egern", "egern"],
-    ["surfboard", "Surfboard", "surfboard"],
-  ];
   return (
     <section className="client-subscriptions" aria-label="客户端订阅">
       <h3>客户端订阅</h3>
@@ -651,46 +630,44 @@ export function SubscriptionClients({
         </div>
       )}
 
-      {items.map(([id, name, format]) => {
-        const link = url + "?format=" + format;
-        return (
-          <div className="client-subscription-row" key={id}>
-            <Field label={name + " 订阅链接"}>
-              <input
-                readOnly
-                value={link}
-                onFocus={(e) => e.currentTarget.select()}
-              />
-            </Field>
-            <div className="client-subscription-actions">
-              <button
-                className="secondary"
-                aria-label={"复制 " + name + " 订阅链接"}
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(link);
-                    M("已复制 " + name + " 订阅链接");
-                  } catch {
-                    M("请选中输入框内容复制");
-                  }
-                }}
-              >
-                <Copy size={16} />
-                复制
-              </button>
-              <a
-                className="secondary"
-                href={link}
-                download
-                aria-label={"下载 " + name + " 配置"}
-              >
-                <Download size={16} />
-                下载
-              </a>
-            </div>
-          </div>
-        );
-      })}
+      <div className="client-subscription-row">
+        <Field
+          label="通用订阅链接"
+          hint="将此链接导入订阅客户端。无法识别的客户端会收到 Base64 节点列表。"
+        >
+          <input
+            readOnly
+            value={url}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </Field>
+        <div className="client-subscription-actions">
+          <button
+            className="secondary"
+            aria-label="复制通用订阅链接"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(url);
+                M("已复制通用订阅链接");
+              } catch {
+                M("请选中输入框内容复制");
+              }
+            }}
+          >
+            <Copy size={16} />
+            复制
+          </button>
+          <a
+            className="secondary"
+            href={url}
+            download
+            aria-label="下载通用订阅"
+          >
+            <Download size={16} />
+            下载
+          </a>
+        </div>
+      </div>
       <Message text={message} good />
     </section>
   );
@@ -1229,9 +1206,7 @@ export function DocumentsPage() {
       </div>
       {view && (
         <Modal title={view.title} close={() => V(null)}>
-          <div className="document-body">
-            {view.body.replaceAll("\\n", "\n")}
-          </div>
+          <RichText className="document-body" source={view.body} />
         </Modal>
       )}
     </>

@@ -1377,7 +1377,6 @@ dialog h2 {
   gap: 14px;
 }
 .plan-description {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .plan-price {
@@ -1527,7 +1526,7 @@ dialog h2 {
   padding: 24px;
 }
 .announcement,
-.document-body {
+.document-body:not(.rich-text) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

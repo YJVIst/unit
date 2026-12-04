@@ -9,6 +9,7 @@ import { useContext, useState } from "react";
 import {
   bytes,
   Context,
+  Modal,
   Field,
   Heading,
   Message,
@@ -295,7 +296,10 @@ export function OrdersPage() {
   );
 }
 export function StorePage() {
-  const data = useData<Row>("/subscription"),
+  const api = useContext(Context),
+    data = useData<Row>("/subscription"),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
     [plan, P] = useState<Row | null>(null);
   const availablePlans = data.data?.plans.map((p: Row) => ({
     ...p,
@@ -313,7 +317,14 @@ export function StorePage() {
               <RichText className="plan-description" source={p.description} />
             )}
             {p.renewals_paused && <small>已暂停续费</small>}
-            <strong>{bytes(p.traffic_bytes)}</strong>
+            {p.metered_rate ? (
+              <>
+                <strong>{money(p.metered_rate)} / GB</strong>
+                <p>最低开通及恢复余额 {money(p.metered_min)}</p>
+              </>
+            ) : (
+              <strong>{bytes(p.traffic_bytes)}</strong>
+            )}
             <p>
               {p.device_limit
                 ? p.device_limit + " 个在线出口 IP"
@@ -321,15 +332,80 @@ export function StorePage() {
             </p>
             <button
               className="primary"
-              disabled={!Object.keys(p.prices).length}
-              onClick={() => P(p)}
+              disabled={
+                p.metered_rate
+                  ? data.data?.grant?.plan_id === p.id
+                  : !Object.keys(p.prices).length
+              }
+              onClick={() => {
+                setError("");
+                P({ ...p, expected_grant: data.data?.grant?.id ?? null });
+              }}
             >
-              选择套餐
+              {p.metered_rate && data.data?.grant?.plan_id === p.id
+                ? "当前套餐"
+                : "选择套餐"}
             </button>
           </section>
         ))}
       </div>
-      {plan && (
+      {plan && plan.metered_rate > 0 && (
+        <Modal
+          title={"开通" + plan.name}
+          close={() => {
+            if (!busy) P(null);
+          }}
+        >
+          <div className="stack-form">
+            <p>
+              每 GB {money(plan.metered_rate)}
+              ，上传和下载按节点倍率计算。开通时不扣款，使用后从钱包结算。
+            </p>
+            <p>
+              钱包余额 {money(data.data?.balance_cents ?? 0)}
+              ，开通及恢复至少需要 {money(plan.metered_min)}
+              。余额耗尽时自动暂停。
+            </p>
+            {plan.expected_grant && (
+              <p>
+                确认后将替换当前套餐，剩余固定额度及有效期一并结束，无折抵。原按量套餐已使用的流量仍按原价结算。
+              </p>
+            )}
+            <Message text={error} />
+            {(data.data?.balance_cents ?? 0) < plan.metered_min ? (
+              <a className="primary" href="/app/wallet">
+                前往钱包充值
+              </a>
+            ) : (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError("");
+                  try {
+                    await api("/subscription/metered", "POST", {
+                      plan_id: plan.id,
+                      version: plan.version,
+                      expected_grant: plan.expected_grant,
+                    });
+                    P(null);
+                    data.refresh();
+                  } catch (e) {
+                    setError((e as Error).message);
+                    data.refresh();
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                确认开通
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
+      {plan && !plan.metered_rate && (
         <PurchaseModal
           plan={plan}
           close={() => P(null)}

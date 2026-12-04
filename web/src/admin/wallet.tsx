@@ -33,6 +33,7 @@ export function WalletPage() {
     [expected, X] = useState(0),
     [key, K] = useState("");
   const labels: Record<string, string> = {
+    metered_usage: "按流量计费",
     admin_adjustment: "管理员调整",
     purchase: "套餐支付",
     payment_hold: "支付余额锁定",

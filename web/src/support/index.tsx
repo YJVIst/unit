@@ -81,7 +81,7 @@ function Detail({ id, close }: { id: number; close: () => void }) {
               <span>已用 / 总流量</span>
               <b>
                 {g
-                  ? `${bytes(g.upload + g.download)} / ${bytes(g.quota_bytes)}`
+                  ? `${bytes(g.upload + g.download)} / ${g.metered_rate ? "按流量计费" : bytes(g.quota_bytes)}`
                   : "—"}
               </b>
             </div>

@@ -34,6 +34,8 @@ type PublicPlan = {
   id: number;
   name: string;
   description: string;
+  metered_rate?: number;
+  metered_min: number;
   renewals_paused: boolean;
   traffic_bytes: number;
   device_limit: number;
@@ -48,7 +50,8 @@ function PlanCard({ plan }: { plan: PublicPlan }) {
     <article className="landing-plan">
       <h3>{plan.name}</h3>
       <p className="landing-plan-limits">
-        {bytes(plan.traffic_bytes)} 流量 ·{" "}
+        {plan.metered_rate ? "按流量计费" : bytes(plan.traffic_bytes) + " 流量"}{" "}
+        ·{" "}
         {plan.device_limit
           ? `${plan.device_limit} 个在线出口 IP`
           : "不限在线出口 IP"}
@@ -58,7 +61,18 @@ function PlanCard({ plan }: { plan: PublicPlan }) {
       )}
       {plan.renewals_paused && <small>已暂停续费</small>}
       <div className="landing-plan-pricing">
-        {offers.length ? (
+        {plan.metered_rate ? (
+          <dl>
+            <div>
+              <dt>每 GB</dt>
+              <dd>{money(plan.metered_rate)}</dd>
+            </div>
+            <div>
+              <dt>最低开通余额</dt>
+              <dd>{money(plan.metered_min)}</dd>
+            </div>
+          </dl>
+        ) : offers.length ? (
           <dl>
             {offers.map(([cycle, label]) => (
               <div key={cycle}>

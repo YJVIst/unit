@@ -112,22 +112,24 @@ export function UserMenu({
           }
         }}
       >
-        {actions.map(([type, label, Icon]) => (
-          <button
-            role="menuitem"
-            className={type === "delete" ? "danger-text" : ""}
-            key={type}
-            onClick={() => {
-              ref.current?.hidePopover();
-              trigger.current?.focus();
-              if (type === "orders") orders(user);
-              else onAction(type);
-            }}
-          >
-            <Icon size={16} />
-            {label}
-          </button>
-        ))}
+        {actions
+          .filter(([type]) => type !== "reset" || !user.grant?.metered_rate)
+          .map(([type, label, Icon]) => (
+            <button
+              role="menuitem"
+              className={type === "delete" ? "danger-text" : ""}
+              key={type}
+              onClick={() => {
+                ref.current?.hidePopover();
+                trigger.current?.focus();
+                if (type === "orders") orders(user);
+                else onAction(type);
+              }}
+            >
+              <Icon size={16} />
+              {label}
+            </button>
+          ))}
       </div>
     </>
   );
@@ -292,7 +294,7 @@ function AssignOrder({ user, close }: { user: Row; close: () => void }) {
           {plans.data?.items
             .filter(
               (p: Row) =>
-                p.enabled && (p.listed || p.id === user.grant?.plan_id),
+                p.enabled && !p.metered_rate && (p.listed || p.id === user.grant?.plan_id),
             )
             .map((p: Row) => (
               <option key={p.id} value={p.id}>

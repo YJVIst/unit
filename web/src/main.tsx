@@ -17,7 +17,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import React, { useEffect, useState, type FormEvent } from "react";
+import React, { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { InvitationsPage, OrdersPage, StorePage, WalletPage } from "./business";
 import { ImageCaptcha, type ImageProof } from "./image-captcha";
@@ -38,6 +38,7 @@ import {
 import { TermsContent, TermsDialog } from "./terms";
 import { hongKongYear } from "./time";
 import { SoftwareCredit } from "./software-credit";
+import { Recaptcha } from "./recaptcha";
 import { Turnstile } from "./turnstile";
 
 import {
@@ -125,6 +126,17 @@ function AuthScreen({
     : register
       ? site.security?.turnstile_register
       : site.security?.turnstile_login;
+  const provider = site.security?.captcha_provider ?? "turnstile";
+  const scoreBased = provider === "recaptcha_v3";
+  const executeGoogle = useRef<(() => Promise<string>) | null>(null);
+  const requiresCheckbox = needsCaptcha && !scoreBased;
+  const action = forgot ? "password_reset" : register ? "register" : "login";
+  async function proofToken() {
+    if (!needsCaptcha || !scoreBased) return token;
+    if (!executeGoogle.current)
+      throw new Error("请等待 Google 人机验证加载完成后重试。");
+    return executeGoogle.current();
+  }
   useEffect(() => {
     if (!resendAt) return;
     const timer = setInterval(() => setClock(Date.now()), 1000);
@@ -224,7 +236,7 @@ function AuthScreen({
         return void invalid("请填写邀请码", "邀请码");
       if (site.security?.email_verification && !/^[0-9]{6}$/.test(emailCode))
         return void invalid("请填写 6 位邮箱验证码", "邮箱验证码");
-      if (needsCaptcha && !token) return void invalid("请先完成人机验证");
+      if (requiresCheckbox && !token) return void invalid("请先完成人机验证");
     }
     if (emailLogin) {
       if (!validateRegistrationEmail()) return;
@@ -244,13 +256,14 @@ function AuthScreen({
     }
     setBusy(true);
     try {
+      const proof = await proofToken();
       if (forgot) {
         await api("/password-reset/confirm", "POST", {
           email,
           code: emailCode,
           password,
           password_confirm: confirmation,
-          turnstile_token: token,
+          turnstile_token: proof,
           image_captcha: imageProof,
         });
         onRecovered();
@@ -263,7 +276,7 @@ function AuthScreen({
           password_confirm: confirmation,
           invite_code: invite,
           email_code: emailCode,
-          turnstile_token: token,
+          turnstile_token: proof,
           image_captcha: imageProof,
         });
         onRegistered();
@@ -275,7 +288,7 @@ function AuthScreen({
             email,
             ...(emailLogin ? { code: emailCode } : { password }),
             tos_accepted: termsAccepted,
-            turnstile_token: token,
+            turnstile_token: proof,
             image_captcha: imageProof,
           },
         );
@@ -583,7 +596,7 @@ function AuthScreen({
                         busy ||
                         sending ||
                         cooldown > 0 ||
-                        (!register && (!email || (!!needsCaptcha && !token)))
+                        (!register && (!email || (requiresCheckbox && !token)))
                       }
                       onClick={async () => {
                         if (register) {
@@ -595,7 +608,7 @@ function AuthScreen({
                             invalid("请填写邀请码", "邀请码");
                             return;
                           }
-                          if (needsCaptcha && !token) {
+                          if (requiresCheckbox && !token) {
                             invalid("请先完成人机验证");
                             return;
                           }
@@ -611,6 +624,7 @@ function AuthScreen({
                         setSending(true);
                         setError("");
                         try {
+                          const proof = await proofToken();
                           if (forgot || emailLogin) {
                             const result = await api<{ message: string }>(
                               emailLogin
@@ -619,7 +633,7 @@ function AuthScreen({
                               "POST",
                               {
                                 email,
-                                turnstile_token: token,
+                                turnstile_token: proof,
                                 image_captcha: imageProof,
                               },
                             );
@@ -628,7 +642,7 @@ function AuthScreen({
                             await api("/register/email-code", "POST", {
                               email: requestEmail,
                               invite_code: invite,
-                              turnstile_token: token,
+                              turnstile_token: proof,
                               image_captcha: imageProof,
                             });
                             setSent("验证码已发送，请检查收件箱及垃圾邮件。");
@@ -666,7 +680,17 @@ function AuthScreen({
                   onProof={setImageProof}
                 />
               )}
-              {needsCaptcha && (
+              {needsCaptcha && provider !== "turnstile" && (
+                <Recaptcha
+                  key={provider + path + (scoreBased ? "" : challenge)}
+                  sitekey={site.security?.captcha_site_key || ""}
+                  scoreBased={scoreBased}
+                  action={action}
+                  execute={executeGoogle}
+                  onToken={setToken}
+                />
+              )}
+              {needsCaptcha && provider === "turnstile" && (
                 <Turnstile
                   key={"turnstile:" + path + challenge}
                   sitekey={site.security?.turnstile_site_key || ""}
@@ -703,7 +727,7 @@ function AuthScreen({
               <button
                 className="primary wide"
                 disabled={
-                  busy || sending || (!register && !!needsCaptcha && !token)
+                  busy || sending || (!register && requiresCheckbox && !token)
                 }
               >
                 {busy ? <span className="spinner light-spinner" /> : null}

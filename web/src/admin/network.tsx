@@ -108,6 +108,8 @@ type ServerData = {
   deploy_error: string;
 };
 type Plan = {
+  metered_rate: number;
+  metered_min: number;
   renewals_paused: boolean;
   active_users?: number;
   listed: boolean;
@@ -156,6 +158,8 @@ type Node = {
   plan_ids: number[];
 };
 type Grant = {
+  metered_rate: number;
+  metered_paused: boolean;
   plan_id: number;
   prices: Record<string, number>;
   next_reset_at: string;
@@ -1362,7 +1366,7 @@ function NodeForm({
                   <span>
                     <b>{p.name}</b>
                     <small>
-                      {bytes(p.traffic_bytes)}
+                      {p.metered_rate ? "按流量计费" : bytes(p.traffic_bytes)}
                       {!p.enabled ? " · 已停用" : ""}
                     </small>
                   </span>
@@ -1702,6 +1706,13 @@ function PlanForm({
         apply_existing: false,
       },
     ),
+    [metered, setMetered] = useState(!!plan?.metered_rate),
+    [rate, setRate] = useState(
+      plan?.metered_rate ? String(plan.metered_rate / 100) : "",
+    ),
+    [minimum, setMinimum] = useState(
+      plan?.metered_min ? String(plan.metered_min / 100) : "",
+    ),
     [gb, setGb] = useState((form.traffic_bytes / 1073741824).toString()),
     [prices, setPrices] = useState<Record<string, string>>(
       Object.fromEntries(
@@ -1730,18 +1741,22 @@ function PlanForm({
                 name,
                 description,
                 enabled,
-                traffic_bytes: Math.round(+gb * 1073741824),
+                metered_rate: metered ? Math.round(+rate * 100) : 0,
+                metered_min: metered ? Math.round(+minimum * 100) : 0,
+                traffic_bytes: metered ? 1 : Math.round(+gb * 1073741824),
                 price_cents: 0,
                 listed: form.listed,
-                renewals_paused: form.renewals_paused,
+                renewals_paused: !metered && form.renewals_paused,
                 version: form.version,
-                apply_existing: !!form.apply_existing,
+                apply_existing: !metered && !!form.apply_existing,
                 device_limit: form.device_limit,
-                prices: Object.fromEntries(
-                  Object.entries(prices)
-                    .filter(([, v]) => v !== "")
-                    .map(([k, v]) => [k, Math.round(Number(v) * 100)]),
-                ),
+                prices: metered
+                  ? {}
+                  : Object.fromEntries(
+                      Object.entries(prices)
+                        .filter(([, v]) => v !== "")
+                        .map(([k, v]) => [k, Math.round(Number(v) * 100)]),
+                    ),
               },
             );
             done();
@@ -1770,18 +1785,65 @@ function PlanForm({
           />
         </Field>
         <RichTextPreview label="预览套餐说明" source={form.description} />
+        <Field
+          label="计费方式"
+          hint={plan ? "如需更换计费方式，请创建新套餐。" : undefined}
+        >
+          <select
+            disabled={!!plan}
+            value={metered ? "usage" : "fixed"}
+            onChange={(e) => setMetered(e.target.value === "usage")}
+          >
+            <option value="fixed">固定流量（周期或一次性）</option>
+            <option value="usage">按流量计费</option>
+          </select>
+        </Field>
+        {metered && (
+          <>
+            <div className="form-columns">
+              <Field label="每 GB 单价（元）">
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  max="1000000"
+                  step="0.01"
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
+                />
+              </Field>
+              <Field label="最低开通及恢复余额（元）">
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  max="1000000000"
+                  step="0.01"
+                  value={minimum}
+                  onChange={(e) => setMinimum(e.target.value)}
+                />
+              </Field>
+            </div>
+            <p className="muted">
+              双向流量按节点倍率结算，1 GB = 1024
+              MB。已开通的用户沿用开通时的单价和余额门槛。
+            </p>
+          </>
+        )}
         <div className="form-columns">
-          <Field label="套餐流量（GB）">
-            <input
-              type="number"
-              min="0.001"
-              max="1048576"
-              step="0.001"
-              required
-              value={gb}
-              onChange={(e) => setGb(e.target.value)}
-            />
-          </Field>
+          {!metered && (
+            <Field label="套餐流量（GB）">
+              <input
+                type="number"
+                min="0.001"
+                max="1048576"
+                step="0.001"
+                required
+                value={gb}
+                onChange={(e) => setGb(e.target.value)}
+              />
+            </Field>
+          )}
           <Field
             label="连接设备限制"
             hint="0 为不限；按跨节点去重的在线出口 IP 计算。"
@@ -1798,41 +1860,51 @@ function PlanForm({
             />
           </Field>
         </div>
-        <h3>周期价格</h3>
-        <p className="muted">
-          单位：元。留空表示不支持此周期；填写 0
-          表示免费。一次性流量不按月重置，无到期时间。
-        </p>
-        <div className="form-columns">
-          {Object.entries(planCycles).map(([key, label]) => (
-            <Field key={key} label={label + "价格（元）"}>
-              <input
-                type="number"
-                min="0"
-                max="1000000"
-                step="0.01"
-                placeholder="不支持"
-                value={prices[key] ?? ""}
-                onChange={(e) =>
-                  setPrices({ ...prices, [key]: e.target.value })
-                }
-              />
-            </Field>
-          ))}
-        </div>
+        {!metered && (
+          <>
+            <h3>周期价格</h3>
+            <p className="muted">
+              单位：元。留空表示不支持此周期；填写 0
+              表示免费。一次性流量不按月重置，无到期时间。
+            </p>
+            <div className="form-columns">
+              {Object.entries(planCycles).map(([key, label]) => (
+                <Field key={key} label={label + "价格（元）"}>
+                  <input
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    step="0.01"
+                    placeholder="不支持"
+                    value={prices[key] ?? ""}
+                    onChange={(e) =>
+                      setPrices({ ...prices, [key]: e.target.value })
+                    }
+                  />
+                </Field>
+              ))}
+            </div>
+          </>
+        )}
         <Toggle
           label="上架套餐（允许新购）"
           on={form.listed}
           set={(listed) => setForm({ ...form, listed })}
-          hint="下架后停止新购，已有用户的续费由下方开关控制。"
+          hint={
+            metered
+              ? "下架后停止新开通，已开通的用户仍可按原费率使用。"
+              : "下架后停止新购，已有用户的续费由下方开关控制。"
+          }
         />
-        <Toggle
-          label="暂停用户续费"
-          on={form.renewals_paused}
-          set={(renewals_paused) => setForm({ ...form, renewals_paused })}
-          hint="对上架和下架套餐均生效。开启会取消待支付的续费订单，并暂停手动和自动续费。"
-        />
-        {plan && (
+        {!metered && (
+          <Toggle
+            label="暂停用户续费"
+            on={form.renewals_paused}
+            set={(renewals_paused) => setForm({ ...form, renewals_paused })}
+            hint="对上架和下架套餐均生效。开启会取消待支付的续费订单，并暂停手动和自动续费。"
+          />
+        )}
+        {plan && !metered && (
           <Toggle
             label="强制更新已有用户套餐"
             on={!!form.apply_existing}
@@ -1904,13 +1976,22 @@ export function PlansPage() {
             {p.description && (
               <RichText className="plan-description" source={p.description} />
             )}
-            <PlanPrices prices={p.prices} />
+            {p.metered_rate ? (
+              <p>
+                ¥{(p.metered_rate / 100).toFixed(2)} / GB · 最低余额 ¥
+                {(p.metered_min / 100).toFixed(2)}
+              </p>
+            ) : (
+              <PlanPrices prices={p.prices} />
+            )}
             {p.renewals_paused && <small>已暂停用户续费</small>}
             <p>有效套餐人数：{p.active_users ?? 0} 人</p>
             <div className="plan-perks">
               <span>
                 <Check size={16} />
-                {bytes(p.traffic_bytes)} 双向流量
+                {p.metered_rate
+                  ? "双向流量按量结算"
+                  : bytes(p.traffic_bytes) + " 双向流量"}
               </span>
             </div>
             <button className="secondary wide" onClick={() => setEdit(p)}>
@@ -2028,7 +2109,8 @@ function GrantForm({ close, done }: { close: () => void; done: () => void }) {
               .filter((p) => p.enabled)
               .map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} · {bytes(p.traffic_bytes)}
+                  {p.name} ·{" "}
+                  {p.metered_rate ? "按流量计费" : bytes(p.traffic_bytes)}
                 </option>
               ))}
           </select>
@@ -2052,9 +2134,13 @@ const grantState = (g: Grant) =>
       ? "已暂停"
       : !g.one_time && new Date(g.expires_at).getTime() <= Date.now()
         ? "已过期"
-        : g.upload + g.download >= g.quota_bytes
-          ? "流量用尽"
-          : "使用中";
+        : g.metered_rate
+          ? g.metered_paused
+            ? "余额不足，已暂停"
+            : "使用中"
+          : g.upload + g.download >= g.quota_bytes
+            ? "流量用尽"
+            : "使用中";
 export function GrantsPage() {
   const api = useContext(Context),
     data = useData<{ items: Grant[] }>("/admin/grants", true),
@@ -2098,7 +2184,8 @@ export function GrantsPage() {
                   <td>
                     <div className="cell-lines">
                       <b>
-                        {bytes(g.upload + g.download)} / {bytes(g.quota_bytes)}
+                        {bytes(g.upload + g.download)} /{" "}
+                        {g.metered_rate ? "按量计费" : bytes(g.quota_bytes)}
                       </b>
                       <small>
                         ↑ {bytes(g.upload)}　↓ {bytes(g.download)}

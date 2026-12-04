@@ -28,6 +28,7 @@ mod geo_database;
 mod mail;
 mod mail_design;
 mod maintenance;
+mod metered;
 mod network;
 mod node_options;
 mod node_subscriptions;
@@ -311,7 +312,7 @@ async fn guards(State(s): State<App>, req: Request, next: Next) -> Response {
         ),
         (
             "content-security-policy",
-            "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; frame-src 'self' https:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self'; img-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com https://www.google.com/recaptcha/; frame-src 'self' https:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         ),
     ] {
         res.headers_mut().insert(k, HeaderValue::from_static(v));
@@ -937,6 +938,7 @@ async fn run() -> Result<()> {
                 .route("/api/agent/channel/{lane}", get(agent_channel::upgrade))
                 .route("/api/agent/devices", post(devices::sync))
                 .route("/api/agent/device-admit", post(devices::admission))
+                .route("/api/subscription/metered", post(metered::select))
                 .route("/api/subscription", get(network::my_subscription))
                 .route(
                     "/api/subscription/rotate",

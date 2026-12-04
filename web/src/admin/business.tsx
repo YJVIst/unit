@@ -1,4 +1,3 @@
-import { RichText } from "../rich-text";
 import { BuiltinDohSettings } from "./doh";
 import { Copy, Gift, Mail, Plus, ShoppingBag, Wallet, X } from "lucide-react";
 import React, { useContext, useEffect, useRef, useState } from "react";
@@ -16,12 +15,11 @@ import {
 } from "../network";
 import { PageSize, usePageSize } from "../pagination";
 import { fromLocalTime, localTime } from "../time";
-import { oneTimeOnly, planCycles, storePrices } from "../plan-prices";
+import { oneTimeOnly, planCycles } from "../plan-prices";
 import { DomainSettings } from "./domains";
 import {
   MailTemplates,
   OperationsSettings,
-  PurchaseModal,
   SubscriptionTemplates,
 } from "./operations";
 import { TelegramSettings } from "./telegram";
@@ -114,6 +112,7 @@ function UserDrawer({
       });
     }
   }, [data.data]);
+  const metered = !!(plans.data?.items.find((p: Row) => p.id === Number(f?.plan_id))?.metered_rate || (Number(f?.plan_id) === data.data?.grant?.plan_id && data.data?.grant?.metered_rate));
   const edit = (key: string, v: any) => set(f ? { ...f, [key]: v } : null);
   return (
     <dialog
@@ -170,14 +169,14 @@ function UserDrawer({
                 device_limit:
                   f.device_limit === "" ? null : Number(f.device_limit),
                 plan_id: f.plan_id ? Number(f.plan_id) : null,
-                quota_bytes: f.plan_id
+                quota_bytes: !metered && f.plan_id
                   ? Math.round(Number(f.quota) * 1073741824)
                   : null,
-                used_bytes: usedChanged
+                used_bytes: !metered && usedChanged
                   ? Math.round(Number(f.used) * 1073741824)
                   : null,
                 expires_at:
-                  f.plan_id && !f.one_time
+                  f.plan_id && !metered && !f.one_time
                     ? original?.expires_at &&
                       f.expires === localTime(original.expires_at)
                       ? original.expires_at
@@ -357,7 +356,8 @@ function UserDrawer({
               ))}
             </select>
           </Field>
-          {f.plan_id && (
+          {metered && <p>按量套餐根据节点上报的用量，从钱包自动结算。</p>}
+          {f.plan_id && !metered && (
             <>
               <div className="form-columns">
                 <Field label="已用流量（GB）">
@@ -576,7 +576,7 @@ export function MembersPage() {
                     {u.grant
                       ? bytes(u.grant.upload + u.grant.download) +
                         " / " +
-                        bytes(u.grant.quota_bytes)
+                        (u.grant.metered_rate ? "按流量计费" : bytes(u.grant.quota_bytes))
                       : "—"}
                   </td>
                   <td>{u.online_devices}</td>
@@ -981,54 +981,7 @@ export function OrdersPage({ admin = false }: { admin?: boolean }) {
     </>
   );
 }
-export function StorePage() {
-  const data = useData<Row>("/subscription"),
-    [plan, P] = useState<Row | null>(null);
-  const availablePlans = data.data?.plans.map((p: Row) => ({
-    ...p,
-    prices: storePrices(p.prices, p.id, data.data?.grant, p.renewals_paused),
-  }));
-  return (
-    <>
-      <Heading title="购买套餐" sub="续费只延长有效期，不重置流量。" />
-      <Message text={data.error} />
-      <div className="plan-grid">
-        {availablePlans?.map((p: Row) => (
-          <section className="card plan-card" key={p.id}>
-            <h2>{p.name}</h2>
-            {p.description && (
-              <RichText className="plan-description" source={p.description} />
-            )}
-            {p.renewals_paused && <small>已暂停续费</small>}
-            <strong>{bytes(p.traffic_bytes)}</strong>
-            <p>
-              {p.device_limit
-                ? p.device_limit + " 个在线出口 IP"
-                : "不限在线出口 IP"}
-            </p>
-            <button
-              className="primary"
-              disabled={!Object.keys(p.prices).length}
-              onClick={() => P(p)}
-            >
-              选择套餐
-            </button>
-          </section>
-        ))}
-      </div>
-      {plan && (
-        <PurchaseModal
-          plan={plan}
-          close={() => P(null)}
-          done={(id) => {
-            history.pushState({}, "", "/app/checkout?id=" + id);
-            window.dispatchEvent(new PopStateEvent("popstate"));
-          }}
-        />
-      )}
-    </>
-  );
-}
+export { StorePage } from "../business";
 export function InvitationsPage() {
   const api = useContext(Context),
     data = useData<Row>("/invitations"),
@@ -1211,6 +1164,8 @@ function SecuritySettings({ section }: { section: string }) {
     }
   }, [data.data]);
   const edit = (k: string, v: any) => set(f ? { ...f, [k]: v } : null);
+  const provider = f?.captcha_provider ?? "turnstile";
+  const google = provider !== "turnstile";
   return (
     <>
       <Heading
@@ -1303,10 +1258,10 @@ function SecuritySettings({ section }: { section: string }) {
                   label="启用图形验证码"
                   on={!!f.image_captcha_enabled}
                   set={(v) => edit("image_captcha_enabled", v)}
-                  hint="用于登录、注册和找回密码；可与 Cloudflare 同时启用，同时启用时须通过两种验证。"
+                  hint="用于登录、注册和找回密码；可与第三方人机验证同时启用。"
                 />
                 <Toggle
-                  label="启用 Cloudflare Turnstile 验证"
+                  label="启用第三方人机验证"
                   on={!!f.turnstile_enabled}
                   set={(v) =>
                     set({
@@ -1321,38 +1276,118 @@ function SecuritySettings({ section }: { section: string }) {
                 />
                 {f.turnstile_enabled && (
                   <>
-                    <Field
-                      label="Turnstile Site Key"
-                      hint={
-                        "请在 Cloudflare 组件中授权 " +
-                        location.hostname +
-                        "，并使用同一组件的 Site Key 与 Secret Key。"
-                      }
-                    >
-                      <input
-                        value={f.turnstile_site_key}
+                    <Field label="验证服务与类型">
+                      <select
+                        value={provider}
                         onChange={(e) =>
-                          edit("turnstile_site_key", e.target.value)
+                          edit("captcha_provider", e.target.value)
                         }
-                      />
+                      >
+                        <option value="turnstile">Cloudflare Turnstile</option>
+                        <option value="recaptcha_v2">
+                          Google reCAPTCHA v2（复选框）
+                        </option>
+                        <option value="recaptcha_v3">
+                          Google reCAPTCHA v3（评分）
+                        </option>
+                      </select>
                     </Field>
-                    <Field
-                      label="Turnstile Secret Key"
-                      hint={
-                        data.data?.has_turnstile_secret
-                          ? "已配置，留空保留"
-                          : "尚未配置"
-                      }
-                    >
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={f.turnstile_secret}
-                        onChange={(e) =>
-                          edit("turnstile_secret", e.target.value)
-                        }
-                      />
-                    </Field>
+                    {google ? (
+                      <>
+                        <Field
+                          label="reCAPTCHA Site Key"
+                          hint="请为所选版本配置配对的密钥，并在 Google 控制台授权实际使用的站点域名。"
+                        >
+                          <input
+                            value={f[provider]?.site_key || ""}
+                            onChange={(e) =>
+                              edit(provider, {
+                                ...f[provider],
+                                site_key: e.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label="reCAPTCHA Secret Key"
+                          hint={
+                            data.data?.["has_" + provider + "_secret"]
+                              ? "已配置，留空保留"
+                              : "尚未配置"
+                          }
+                        >
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={f[provider]?.secret || ""}
+                            onChange={(e) =>
+                              edit(provider, {
+                                ...f[provider],
+                                secret: e.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        {provider === "recaptcha_v3" && (
+                          <Field
+                            label="最低通过评分"
+                            hint="低于此评分将拒绝请求。默认 0.5。"
+                          >
+                            <input
+                              type="number"
+                              min="0"
+                              max="1"
+                              step="any"
+                              required
+                              value={f.recaptcha_min_score ?? 0.5}
+                              onChange={(e) =>
+                                edit(
+                                  "recaptcha_min_score",
+                                  e.target.value === ""
+                                    ? ""
+                                    : e.target.valueAsNumber,
+                                )
+                              }
+                            />
+                          </Field>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <Field
+                          label="Turnstile Site Key"
+                          hint={
+                            "请在 Cloudflare 组件中授权 " +
+                            location.hostname +
+                            "，并使用同一组件的 Site Key 与 Secret Key。"
+                          }
+                        >
+                          <input
+                            value={f.turnstile_site_key}
+                            onChange={(e) =>
+                              edit("turnstile_site_key", e.target.value)
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label="Turnstile Secret Key"
+                          hint={
+                            data.data?.has_turnstile_secret
+                              ? "已配置，留空保留"
+                              : "尚未配置"
+                          }
+                        >
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={f.turnstile_secret}
+                            onChange={(e) =>
+                              edit("turnstile_secret", e.target.value)
+                            }
+                          />
+                        </Field>
+                      </>
+                    )}
                     <Toggle
                       label="注册人机验证"
                       on={f.turnstile_register}
@@ -1364,8 +1399,7 @@ function SecuritySettings({ section }: { section: string }) {
                       set={(v) => edit("turnstile_login", v)}
                     />
                     <p className="muted">
-                      请在 Cloudflare Turnstile 中允许当前站点域名。Secret Key
-                      仅存于服务器。
+                      请在验证服务中允许当前站点域名。Secret Key 仅存于服务器。
                     </p>
                   </>
                 )}

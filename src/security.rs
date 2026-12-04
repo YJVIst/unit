@@ -9,6 +9,40 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::{net::SocketAddr, time::Duration};
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptchaProvider {
+    #[default]
+    Turnstile,
+    RecaptchaV2,
+    RecaptchaV3,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GoogleKeys {
+    pub site_key: String,
+    pub secret: String,
+}
+
+impl GoogleKeys {
+    fn prepare(&mut self, app: &App, previous: &Self) -> Api<()> {
+        self.site_key = self.site_key.trim().to_owned();
+        if self.site_key.len() > 256 || self.secret.len() > 2048 {
+            return Err(bad("reCAPTCHA 密钥长度超出范围"));
+        }
+        self.secret = if self.secret.trim().is_empty() {
+            if self.site_key != previous.site_key && !self.site_key.is_empty() {
+                return Err(bad("更换 reCAPTCHA Site Key 时请同时填写配对的 Secret Key"));
+            }
+            previous.secret.clone()
+        } else {
+            secrets::seal(app, self.secret.trim())?
+        };
+        Ok(())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -18,6 +52,10 @@ pub struct Config {
     pub invite_required: bool,
     pub invite_reusable: bool,
     pub email_whitelist: Vec<String>,
+    pub captcha_provider: CaptchaProvider,
+    pub recaptcha_v2: GoogleKeys,
+    pub recaptcha_v3: GoogleKeys,
+    pub recaptcha_min_score: f64,
     pub turnstile_enabled: bool,
     pub turnstile_register: bool,
     pub turnstile_login: bool,
@@ -45,6 +83,10 @@ impl Default for Config {
             invite_reusable: false,
             email_whitelist: vec![],
             // Legacy configurations without the master switch keep their existing scope gates.
+            captcha_provider: CaptchaProvider::Turnstile,
+            recaptcha_v2: GoogleKeys::default(),
+            recaptcha_v3: GoogleKeys::default(),
+            recaptcha_min_score: 0.5,
             turnstile_enabled: true,
             turnstile_register: false,
             turnstile_login: false,
@@ -70,8 +112,21 @@ pub async fn load(s: &App) -> Api<Config> {
         .await?;
     serde_json::from_value(v).map_err(|_| bad("安全配置无法读取"))
 }
+impl Config {
+    fn captcha_keys(&self) -> (&str, &str) {
+        match self.captcha_provider {
+            CaptchaProvider::Turnstile => (&self.turnstile_site_key, &self.turnstile_secret),
+            CaptchaProvider::RecaptchaV2 => {
+                (&self.recaptcha_v2.site_key, &self.recaptcha_v2.secret)
+            }
+            CaptchaProvider::RecaptchaV3 => {
+                (&self.recaptcha_v3.site_key, &self.recaptcha_v3.secret)
+            }
+        }
+    }
+}
 fn public_config(c: &Config) -> Value {
-    json!({"image_captcha_enabled":c.image_captcha_enabled,"email_verification":c.email_verification,"invite_required":c.invite_required,"email_whitelist":c.email_whitelist,"turnstile_enabled":c.turnstile_enabled,"turnstile_register":c.turnstile_enabled&&c.turnstile_register,"turnstile_login":c.turnstile_enabled&&c.turnstile_login,"turnstile_site_key":c.turnstile_site_key,"turnstile_recovery":c.turnstile_enabled&&(c.turnstile_login||c.turnstile_register),"email_login":!c.smtp_host.is_empty()&&!c.smtp_from.is_empty(),"password_recovery":!c.smtp_host.is_empty()&&!c.smtp_from.is_empty()})
+    json!({"captcha_provider":c.captcha_provider,"captcha_site_key":c.captcha_keys().0,"image_captcha_enabled":c.image_captcha_enabled,"email_verification":c.email_verification,"invite_required":c.invite_required,"email_whitelist":c.email_whitelist,"turnstile_enabled":c.turnstile_enabled,"turnstile_register":c.turnstile_enabled&&c.turnstile_register,"turnstile_login":c.turnstile_enabled&&c.turnstile_login,"turnstile_site_key":c.turnstile_site_key,"turnstile_recovery":c.turnstile_enabled&&(c.turnstile_login||c.turnstile_register),"email_login":!c.smtp_host.is_empty()&&!c.smtp_from.is_empty(),"password_recovery":!c.smtp_host.is_empty()&&!c.smtp_from.is_empty()})
 }
 pub async fn public(s: &App) -> Api<Value> {
     Ok(public_config(&load(s).await?))
@@ -79,9 +134,13 @@ pub async fn public(s: &App) -> Api<Value> {
 fn redacted(mut c: Config, version: i64) -> Value {
     let smtp = !c.smtp_password.is_empty();
     let ts = !c.turnstile_secret.is_empty();
+    let v2 = !c.recaptcha_v2.secret.is_empty();
+    let v3 = !c.recaptcha_v3.secret.is_empty();
+    c.recaptcha_v2.secret.clear();
+    c.recaptcha_v3.secret.clear();
     c.smtp_password.clear();
     c.turnstile_secret.clear();
-    json!({"config":c,"version":version,"has_smtp_password":smtp,"has_turnstile_secret":ts})
+    json!({"config":c,"version":version,"has_smtp_password":smtp,"has_turnstile_secret":ts,"has_recaptcha_v2_secret":v2,"has_recaptcha_v3_secret":v3})
 }
 pub async fn settings(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     auth::admin(&s, &h, false).await?;
@@ -94,7 +153,7 @@ pub async fn settings(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Save {
-    config: Config,
+    config: serde_json::Map<String, Value>,
     version: i64,
 }
 pub async fn save(
@@ -104,7 +163,6 @@ pub async fn save(
     Json(mut b): Json<Save>,
 ) -> Api<Json<Value>> {
     let a = auth::admin(&s, &h, true).await?;
-    let c = &mut b.config;
     let mut tx = s.db.begin().await?;
     let row = sqlx::query("SELECT config,version FROM security_settings FOR UPDATE")
         .fetch_one(&mut *tx)
@@ -113,6 +171,26 @@ pub async fn save(
         return Err(bad("配置已变化，请刷新后重试"));
     }
     let old: Config = serde_json::from_value(row.get("config")).map_err(|_| bad("配置无效"))?;
+    // Older settings clients can save unrelated sections without resetting Google's protection.
+    let previous = redacted(old.clone(), b.version);
+    for field in [
+        "captcha_provider",
+        "recaptcha_v2",
+        "recaptcha_v3",
+        "recaptcha_min_score",
+    ] {
+        if !b.config.contains_key(field) {
+            b.config
+                .insert(field.into(), previous["config"][field].clone());
+        }
+    }
+    let mut c: Config = serde_json::from_value(Value::Object(b.config))
+        .map_err(|_| bad("安全配置或验证码类型无效"))?;
+    c.recaptcha_v2.prepare(&s, &old.recaptcha_v2)?;
+    c.recaptcha_v3.prepare(&s, &old.recaptcha_v3)?;
+    if !(0.0..=1.0).contains(&c.recaptcha_min_score) {
+        return Err(bad("reCAPTCHA v3 最低评分须介于 0 和 1 之间"));
+    }
     if !(0..=100).contains(&c.invite_code_limit)
         || !(0..=10000).contains(&c.commission_bps)
         || c.email_whitelist.len() > 100
@@ -156,7 +234,8 @@ pub async fn save(
     if c.email_verification && (c.smtp_host.is_empty() || c.smtp_from.is_empty()) {
         return Err(bad("请先配置邮件服务器"));
     }
-    if c.turnstile_enabled && (c.turnstile_site_key.is_empty() || c.turnstile_secret.is_empty()) {
+    let (site_key, secret) = c.captcha_keys();
+    if c.turnstile_enabled && (site_key.is_empty() || secret.is_empty()) {
         return Err(bad("启用人机验证需要 Site Key 和 Secret Key"));
     }
     c.withdrawal_methods.sort();
@@ -168,7 +247,7 @@ pub async fn save(
     {
         return Err(bad("请选择支持的提现方式"));
     }
-    let v = serde_json::to_value(&b.config).map_err(|_| bad("配置无效"))?;
+    let v = serde_json::to_value(&c).map_err(|_| bad("配置无效"))?;
     sqlx::query("UPDATE security_settings SET config=$1,version=version+1")
         .bind(v)
         .execute(&mut *tx)
@@ -182,7 +261,7 @@ pub async fn save(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(redacted(b.config, b.version + 1)))
+    Ok(Json(redacted(c, b.version + 1)))
 }
 pub async fn verify_captcha(
     s: &App,
@@ -193,9 +272,7 @@ pub async fn verify_captcha(
     action: &str,
 ) -> Api<()> {
     crate::captcha::verify(s, c, proof, ip, action).await?;
-    turnstile(s, c, token, ip, action).await
-}
-pub async fn turnstile(s: &App, c: &Config, token: &str, ip: &str, action: &str) -> Api<()> {
+
     let enabled = if action == "password_reset" {
         c.turnstile_login || c.turnstile_register
     } else if action == "login" {
@@ -206,21 +283,34 @@ pub async fn turnstile(s: &App, c: &Config, token: &str, ip: &str, action: &str)
     if !c.turnstile_enabled || !enabled {
         return Ok(());
     }
-    if token.is_empty() || token.len() > 2048 {
+    if token.is_empty() || token.len() > 16384 {
         return Err(bad("请完成人机验证"));
     }
-    let secret = secrets::open(s, &c.turnstile_secret)?;
+    let secret = secrets::open(s, c.captcha_keys().1)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| bad("验证服务不可用"))?;
-    let r = client
-        .post("https://challenges.cloudflare.com/turnstile/v0/siteverify")
-        .json(&json!({"secret":secret,"response":token,"remoteip":ip}))
+    let request = match c.captcha_provider {
+        CaptchaProvider::Turnstile => client
+            .post("https://challenges.cloudflare.com/turnstile/v0/siteverify")
+            .json(&json!({"secret":secret,"response":token,"remoteip":ip})),
+        _ => client
+            .post("https://www.google.com/recaptcha/api/siteverify")
+            .form(&[
+                ("secret", secret.as_str()),
+                ("response", token),
+                ("remoteip", ip),
+            ]),
+    };
+    let r = request
         .send()
         .await
         .map_err(|_| bad("人机验证服务不可用，请稍后重试"))?;
+    if !r.status().is_success() {
+        return Err(bad("人机验证服务不可用，请稍后重试"));
+    }
     let v: Value = r.json().await.map_err(|_| bad("人机验证响应无效"))?;
     let host = url::Url::parse(&s.origin)
         .ok()
@@ -233,10 +323,28 @@ pub async fn turnstile(s: &App, c: &Config, token: &str, ip: &str, action: &str)
             }
             _ => false,
         };
-    if v["success"] != true || !valid_host || v["action"] != action {
+    if !valid_host || !valid_result(c, &v, action) {
         return Err(bad("人机验证失败或已过期，请重新验证"));
     }
     Ok(())
+}
+fn valid_result(c: &Config, result: &Value, action: &str) -> bool {
+    if result["success"] != true
+        || (!result["error-codes"].is_null()
+            && !result["error-codes"].as_array().is_some_and(Vec::is_empty))
+    {
+        return false;
+    }
+    match c.captcha_provider {
+        CaptchaProvider::Turnstile => result["action"] == action,
+        CaptchaProvider::RecaptchaV2 => result.get("score").is_none(),
+        CaptchaProvider::RecaptchaV3 => {
+            result["action"] == action
+                && result["score"]
+                    .as_f64()
+                    .is_some_and(|score| (c.recaptcha_min_score..=1.0).contains(&score))
+        }
+    }
 }
 pub fn check_domain(c: &Config, email: &str) -> Api<()> {
     if c.disallow_alias {
@@ -429,6 +537,57 @@ pub async fn alias_exists(
     exclude: i64,
 ) -> Api<bool> {
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id<>$2 AND (CASE WHEN split_part(email,'@',2) IN('gmail.com','googlemail.com') THEN replace(split_part(split_part(email,'@',1),'+',1),'.','')||'@gmail.com' ELSE split_part(split_part(email,'@',1),'+',1)||'@'||split_part(email,'@',2) END)=$1)").bind(email).bind(exclude).fetch_one(&mut **tx).await?)
+}
+
+#[cfg(test)]
+mod recaptcha_tests {
+    use super::*;
+
+    #[test]
+    fn google_results_match_the_configured_version_action_and_score() {
+        let mut c = Config {
+            captcha_provider: CaptchaProvider::RecaptchaV3,
+            ..Config::default()
+        };
+        let ok = json!({"success":true, "action":"login", "score":0.5});
+        assert!(valid_result(&c, &ok, "login"));
+        assert!(!valid_result(&c, &ok, "register"));
+        for change in [
+            json!({"score":0.4}),
+            json!({"score":1.1}),
+            json!({"score":null}),
+            json!({"success":false}),
+            json!({"error-codes":["over-quota"]}),
+        ] {
+            let mut v = ok.clone();
+            v.as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            assert!(!valid_result(&c, &v, "login"));
+        }
+        c.captcha_provider = CaptchaProvider::RecaptchaV2;
+        assert!(valid_result(&c, &json!({"success":true}), "register"));
+        assert!(!valid_result(&c, &ok, "login"));
+    }
+    #[test]
+    fn google_secrets_remain_server_side() {
+        let c = Config {
+            recaptcha_v2: GoogleKeys {
+                site_key: "public".into(),
+                secret: "private-two".into(),
+            },
+            recaptcha_v3: GoogleKeys {
+                site_key: "public-three".into(),
+                secret: "private-three".into(),
+            },
+            captcha_provider: CaptchaProvider::RecaptchaV2,
+            ..Config::default()
+        };
+        assert_eq!(public_config(&c)["captcha_site_key"], "public");
+        for output in [public_config(&c), redacted(c, 1)] {
+            assert!(!output.to_string().contains("private-"));
+        }
+    }
 }
 
 #[cfg(test)]

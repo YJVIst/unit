@@ -458,7 +458,7 @@ pub async fn tick(s: &App) -> Api<()> {
     // A crash after the last claim must produce a visible terminal state.
     sqlx::query("UPDATE mail_jobs SET status='failed',last_error='投递次数已用尽；上次投递结果未确认，请核对收件情况后重试' WHERE status IN('pending','sending') AND attempts>=5 AND next_at<=now()")
         .execute(&s.db).await?;
-    let rows=sqlx::query("SELECT g.*,u.email,u.name,p.name AS plan_name FROM grants g JOIN users u ON u.id=g.user_id JOIN plans p ON p.id=g.plan_id WHERE g.enabled AND u.enabled AND p.enabled AND g.expires_at>now() AND (g.expires_at<now()+interval '3 days' OR g.upload+g.download>=g.quota_bytes*0.8)").fetch_all(&s.db).await?;
+    let rows=sqlx::query("SELECT g.*,u.email,u.name,p.name AS plan_name FROM grants g JOIN users u ON u.id=g.user_id JOIN plans p ON p.id=g.plan_id WHERE g.enabled AND u.enabled AND p.enabled AND g.expires_at>now() AND g.metered_rate=0 AND (g.expires_at<now()+interval '3 days' OR g.upload+g.download>=g.quota_bytes*0.8)").fetch_all(&s.db).await?;
     for g in rows {
         let expiry: chrono::DateTime<chrono::Utc> = g.get("expires_at");
         for (kind, yes, key) in [

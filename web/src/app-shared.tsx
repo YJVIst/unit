@@ -52,6 +52,8 @@ export type Public = {
     invite_required: boolean;
     email_whitelist: string[];
     image_captcha_enabled: boolean;
+    captcha_provider?: "turnstile" | "recaptcha_v2" | "recaptcha_v3";
+    captcha_site_key?: string;
     turnstile_enabled: boolean;
     turnstile_login: boolean;
     turnstile_register: boolean;

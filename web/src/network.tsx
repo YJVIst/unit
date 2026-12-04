@@ -234,6 +234,9 @@ type Plan = {
   enabled: boolean;
 };
 type Grant = {
+  metered_rate: number;
+  metered_min: number;
+  metered_paused: boolean;
   plan_id: number;
   prices: Record<string, number>;
   next_reset_at: string;
@@ -290,13 +293,19 @@ export function SubscriptionSummary() {
           <>
             <strong>
               {bytes(data.data.grant.upload + data.data.grant.download)}{" "}
-              <small>/ {bytes(data.data.grant.quota_bytes)}</small>
+              <small>
+                {data.data.grant.metered_rate
+                  ? "已计量"
+                  : "/ " + bytes(data.data.grant.quota_bytes)}
+              </small>
             </strong>
             <p>
               {data.data.nodes.length} 个授权节点 ·{" "}
-              {data.data.grant.one_time
-                ? "一次性流量 · 无到期时间"
-                : stamp(data.data.grant.expires_at) + " 到期"}
+              {data.data.grant.metered_rate
+                ? grantState(data.data.grant)
+                : data.data.grant.one_time
+                  ? "一次性流量 · 无到期时间"
+                  : stamp(data.data.grant.expires_at) + " 到期"}
             </p>
           </>
         ) : (
@@ -315,6 +324,9 @@ export function SubscriptionPage() {
     data = useData<Subscription>("/subscription", true),
     [purchase, P] = useState<string | null>(null),
     [rotate, setRotate] = useState(false),
+    [stop, setStop] = useState<number | null>(null),
+    [stopError, setStopError] = useState(""),
+    [stopping, setStopping] = useState(false),
     [message, setMessage] = useState("");
   const d = data.data,
     g = d?.grant;
@@ -330,6 +342,38 @@ export function SubscriptionPage() {
   return (
     <>
       <Heading title="我的订阅" />
+      {stop !== null && (
+        <Modal
+          title="停止按量套餐"
+          close={() => {
+            if (!stopping) setStop(null);
+          }}
+        >
+          <p>确认后将撤销节点授权，已使用的流量仍按原单价结算。</p>
+          <Message text={stopError} />
+          <button
+            className="primary"
+            disabled={stopping}
+            onClick={async () => {
+              setStopping(true);
+              setStopError("");
+              try {
+                await api("/subscription/metered", "POST", {
+                  expected_grant: stop,
+                });
+                setStop(null);
+                data.refresh();
+              } catch (e) {
+                setStopError((e as Error).message);
+              } finally {
+                setStopping(false);
+              }
+            }}
+          >
+            确认停止
+          </button>
+        </Modal>
+      )}
       <Message text={data.error} />
       <Message text={message} good />
       {d && (
@@ -345,9 +389,13 @@ export function SubscriptionPage() {
                 </div>
                 <p>
                   {g
-                    ? g.one_time
-                      ? "一次性流量 · 无到期时间"
-                      : "有效期至 " + stamp(g.expires_at)
+                    ? g.metered_rate
+                      ? "按流量计费 · ¥" +
+                        (g.metered_rate / 100).toFixed(2) +
+                        " / GB"
+                      : g.one_time
+                        ? "一次性流量 · 无到期时间"
+                        : "有效期至 " + stamp(g.expires_at)
                     : "请联系管理员开通套餐后使用节点。"}
                 </p>
                 {g && (
@@ -366,19 +414,42 @@ export function SubscriptionPage() {
               <div className="subscription-usage">
                 <strong>
                   {bytes(g.upload + g.download)}{" "}
-                  <small>/ {bytes(g.quota_bytes)}</small>
+                  <small>
+                    {g.metered_rate ? "已计量" : "/ " + bytes(g.quota_bytes)}
+                  </small>
                 </strong>
-                <progress
-                  max={g.quota_bytes}
-                  value={Math.min(g.quota_bytes, g.upload + g.download)}
-                />
+                {!g.metered_rate && (
+                  <progress
+                    max={g.quota_bytes}
+                    value={Math.min(g.quota_bytes, g.upload + g.download)}
+                  />
+                )}
                 <p>
                   上传 {bytes(g.upload)} · 下载 {bytes(g.download)} ·{" "}
                   {d.nodes.length} 个授权节点
                 </p>
               </div>
             )}
-            {g && (
+            {g && g.metered_rate > 0 && (
+              <div className="subscription-renew">
+                <p>
+                  余额用尽后暂停节点，钱包达到 ¥
+                  {(g.metered_min / 100).toFixed(2)} 后自动恢复。
+                </p>
+                <div className="row-actions">
+                  <a className="secondary" href="/app/wallet">
+                    前往钱包
+                  </a>
+                  <button
+                    className="text-button danger-text"
+                    onClick={() => setStop(g.id)}
+                  >
+                    停止按量套餐
+                  </button>
+                </div>
+              </div>
+            )}
+            {g && !g.metered_rate && (
               <div className="subscription-renew">
                 <p>
                   {g.one_time ? (
@@ -592,6 +663,10 @@ const grantState = (g: Grant) =>
       ? "已暂停"
       : !g.one_time && new Date(g.expires_at).getTime() <= Date.now()
         ? "已过期"
-        : g.upload + g.download >= g.quota_bytes
-          ? "流量用尽"
-          : "使用中";
+        : g.metered_rate
+          ? g.metered_paused
+            ? "余额不足，已暂停"
+            : "使用中"
+          : g.upload + g.download >= g.quota_bytes
+            ? "流量用尽"
+            : "使用中";

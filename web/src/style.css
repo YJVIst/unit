@@ -3380,3 +3380,6 @@ progress {
 .client-auth-complete { padding: 24px; text-align: center; }
 
 .server-country img { display: block; border-radius: 2px; }
+
+.recaptcha-checkbox { width: fit-content; max-width: 100%; margin-inline: auto; }
+.recaptcha-invisible { height: 0; overflow: hidden; visibility: hidden; }

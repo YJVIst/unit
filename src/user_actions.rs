@@ -129,6 +129,9 @@ pub async fn reset_traffic(
     if g.get::<chrono::DateTime<chrono::Utc>, _>("expires_at") <= chrono::Utc::now() {
         return Err(bad("套餐已到期，请先续费"));
     }
+    if g.get::<i64, _>("metered_rate") > 0 {
+        return Err(bad("按量套餐按实际流量扣款，无需重置"));
+    }
     let quota: i64 = g.get("quota_bytes");
     let used = g
         .get::<i64, _>("upload")

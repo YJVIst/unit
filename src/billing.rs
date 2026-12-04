@@ -115,6 +115,9 @@ pub(crate) async fn quote(_s: &App, tx: &mut Tx<'_>, uid: i64, b: &Buy) -> Api<Q
     .bind(uid)
     .fetch_optional(&mut **tx)
     .await?;
+    if p.get::<i64, _>("metered_rate") > 0 {
+        return Err(bad("按量套餐请使用钱包开通，无需购买周期或重置流量"));
+    }
     let reset = b.cycle == "reset";
     let one_time = b.cycle == "one_time";
     let same_plan = g

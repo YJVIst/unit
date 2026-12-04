@@ -72,8 +72,7 @@ export function DomainSettings() {
         </Field>
         <p className="muted">
           先将域名解析到面板服务器，并配置 HTTPS
-          反向代理。检查通过后，点击启用。Cloudflare Turnstile
-          启用时，也需将新域名加入其允许的主机名。
+          反向代理。检查通过后，点击启用。使用 Turnstile 或 Google reCAPTCHA 时，也需在相应的验证服务中授权新域名。
         </p>
         <button className="primary" disabled={busy}>
           添加域名

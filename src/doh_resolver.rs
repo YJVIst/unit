@@ -109,7 +109,7 @@ async fn ensure(s: &App, uid: i64) -> Api<Option<String>> {
     Ok(Some(token))
 }
 pub async fn profile(s: &App, uid: i64, hash: &[u8]) -> Api<Option<Profile>> {
-    let r=sqlx::query("SELECT b.enabled,b.resolver_ready,b.zone_name,b.hostname,(b.all_plans OR g.plan_id=ANY(b.plan_ids)) AS applies,(u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL AND g.enabled AND (g.one_time OR g.expires_at>now()) AND p.enabled AND NOT p.deleted AND g.upload::numeric+g.download<g.quota_bytes AND c.token_hash=$2) AS active FROM builtin_doh_settings b CROSS JOIN users u JOIN proxy_credentials c ON c.user_id=u.id JOIN grants g ON g.user_id=u.id AND g.enabled JOIN plans p ON p.id=g.plan_id WHERE u.id=$1")
+    let r=sqlx::query("SELECT b.enabled,b.resolver_ready,b.zone_name,b.hostname,(b.all_plans OR g.plan_id=ANY(b.plan_ids)) AS applies,(u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL AND g.enabled AND (g.one_time OR g.expires_at>now()) AND p.enabled AND NOT p.deleted AND grant_has_traffic(g) AND c.token_hash=$2) AS active FROM builtin_doh_settings b CROSS JOIN users u JOIN proxy_credentials c ON c.user_id=u.id JOIN grants g ON g.user_id=u.id AND g.enabled JOIN plans p ON p.id=g.plan_id WHERE u.id=$1")
  .bind(uid).bind(hash).fetch_optional(&s.db).await?;
     let Some(r) = r else { return Ok(None) };
     if !r.get::<bool, _>("enabled") || !r.get::<bool, _>("applies") {
@@ -155,7 +155,7 @@ pub fn start(s: App) {
         loop {
             timer.tick().await;
             let result:Api<()>=async {
-   let users:Vec<i64>=sqlx::query_scalar("SELECT u.id FROM users u JOIN proxy_credentials c ON c.user_id=u.id JOIN grants g ON g.user_id=u.id AND g.enabled JOIN plans p ON p.id=g.plan_id CROSS JOIN builtin_doh_settings b LEFT JOIN builtin_doh_users d ON d.user_id=u.id WHERE b.enabled AND b.resolver_ready AND (b.all_plans OR g.plan_id=ANY(b.plan_ids)) AND u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL AND (g.one_time OR g.expires_at>now()) AND g.upload::numeric+g.download<g.quota_bytes AND p.enabled AND NOT p.deleted AND (d.user_id IS NULL OR d.credential_hash<>c.token_hash) ORDER BY u.id LIMIT 200").fetch_all(&s.db).await?;
+   let users:Vec<i64>=sqlx::query_scalar("SELECT u.id FROM users u JOIN proxy_credentials c ON c.user_id=u.id JOIN grants g ON g.user_id=u.id AND g.enabled JOIN plans p ON p.id=g.plan_id CROSS JOIN builtin_doh_settings b LEFT JOIN builtin_doh_users d ON d.user_id=u.id WHERE b.enabled AND b.resolver_ready AND (b.all_plans OR g.plan_id=ANY(b.plan_ids)) AND u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL AND (g.one_time OR g.expires_at>now()) AND grant_has_traffic(g) AND p.enabled AND NOT p.deleted AND (d.user_id IS NULL OR d.credential_hash<>c.token_hash) ORDER BY u.id LIMIT 200").fetch_all(&s.db).await?;
    for uid in users {ensure(&s,uid).await?;} Ok(())
   }.await;
             if result.is_err() {
@@ -359,7 +359,7 @@ async fn answer(
     event: &mut crate::doh_monitor::Attempt,
 ) -> Api<Vec<u8>> {
     // No positive authorization cache: expiry, quota exhaustion and token rotation take effect on the next query.
-    let allowed=sqlx::query("SELECT (SELECT NOT managed OR active_local FROM doh_deployment) AS local_ready,g.plan_id,u.id,u.name,u.email,(c.token_hash=d.credential_hash AND b.enabled AND b.resolver_ready AND (b.all_plans OR g.plan_id=ANY(b.plan_ids)) AND u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL AND (g.one_time OR g.expires_at>now()) AND p.enabled AND NOT p.deleted AND g.upload::numeric+g.download<g.quota_bytes) AS allowed FROM builtin_doh_users d JOIN users u ON u.id=d.user_id LEFT JOIN proxy_credentials c ON c.user_id=d.user_id LEFT JOIN grants g ON g.user_id=u.id AND g.enabled LEFT JOIN plans p ON p.id=g.plan_id CROSS JOIN builtin_doh_settings b WHERE d.token_hash=$1").bind(secrets::digest(token)).fetch_optional(&s.db).await?.ok_or_else(denied)?;
+    let allowed=sqlx::query("SELECT (SELECT NOT managed OR active_local FROM doh_deployment) AS local_ready,g.plan_id,u.id,u.name,u.email,(c.token_hash=d.credential_hash AND b.enabled AND b.resolver_ready AND (b.all_plans OR g.plan_id=ANY(b.plan_ids)) AND u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL AND (g.one_time OR g.expires_at>now()) AND p.enabled AND NOT p.deleted AND grant_has_traffic(g)) AS allowed FROM builtin_doh_users d JOIN users u ON u.id=d.user_id LEFT JOIN proxy_credentials c ON c.user_id=d.user_id LEFT JOIN grants g ON g.user_id=u.id AND g.enabled LEFT JOIN plans p ON p.id=g.plan_id CROSS JOIN builtin_doh_settings b WHERE d.token_hash=$1").bind(secrets::digest(token)).fetch_optional(&s.db).await?.ok_or_else(denied)?;
     if !allowed.get::<bool, _>("local_ready") {
         return Err(unavailable());
     }

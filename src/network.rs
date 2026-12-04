@@ -33,6 +33,8 @@ async fn audit(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanInput {
+    pub metered_rate: Option<i64>,
+    pub metered_min: Option<i64>,
     pub renewals_paused: Option<bool>,
     #[serde(default = "yes")]
     pub listed: bool,
@@ -61,6 +63,19 @@ fn empty_prices() -> Value {
 }
 fn validate_plan(b: &PlanInput) -> Api<()> {
     clean(&b.name, 64)?;
+    let rate = b.metered_rate.unwrap_or(0);
+    let minimum = b.metered_min.unwrap_or(0);
+    if !(0..=100_000_000).contains(&rate)
+        || !(0..=100_000_000_000).contains(&minimum)
+        || (rate == 0) != (minimum == 0)
+        || rate > 0
+            && (b.prices != json!({})
+                || b.renewals_paused == Some(true)
+                || b.apply_existing
+                || b.price_cents != 0)
+    {
+        return Err(bad("按量套餐须设置正数单价和最低余额，并使用独立计费方式"));
+    }
     if !(0..=10000).contains(&b.device_limit)
         || !b.prices.is_object()
         || b.prices.as_object().unwrap().iter().any(|(k, v)| {
@@ -96,7 +111,8 @@ pub async fn public_plans(State(s): State<App>) -> Api<Json<Value>> {
                  'half_yearly', prices->'half_yearly', 'yearly', prices->'yearly',
                  'one_time', prices->'one_time', 'reset', prices->'reset'
              ))
-         ) FROM plans WHERE listed AND enabled AND NOT deleted ORDER BY id",
+         ) || CASE WHEN metered_rate>0 THEN jsonb_build_object('metered_rate',metered_rate,'metered_min',metered_min,'traffic_bytes',NULL)
+                   ELSE '{}'::jsonb END FROM plans WHERE listed AND enabled AND NOT deleted ORDER BY id",
     )
     .fetch_all(&s.db)
     .await?;
@@ -121,11 +137,11 @@ pub async fn create_plan(
     validate_plan(&b)?;
     let mut tx = s.db.begin().await?;
     let id = sqlx::query_scalar::<_, i64>(
-        "INSERT INTO plans(name,description,price_cents,traffic_bytes,enabled,device_limit,prices,listed,renewals_paused)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+        "INSERT INTO plans(name,description,price_cents,traffic_bytes,enabled,device_limit,prices,listed,renewals_paused,metered_rate,metered_min)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
     )
     .bind(b.name.trim()).bind(b.description).bind(b.price_cents).bind(b.traffic_bytes)
-    .bind(b.enabled).bind(b.device_limit).bind(&b.prices).bind(b.listed).bind(b.renewals_paused.unwrap_or(false))
+    .bind(b.enabled).bind(b.device_limit).bind(&b.prices).bind(b.listed).bind(b.renewals_paused.unwrap_or(false)).bind(b.metered_rate.unwrap_or(0)).bind(b.metered_min.unwrap_or(0))
     .fetch_one(&mut *tx).await?;
     audit(&mut tx, a.user.id, "plan.create", &client_ip(&s, &h, peer)).await?;
     tx.commit().await?;
@@ -142,8 +158,8 @@ pub async fn update_plan(
     validate_plan(&b)?;
     let mut tx = s.db.begin().await?;
     crate::billing::lock(&mut tx).await?;
-    let (current, was_paused): (i64, bool) =
-        sqlx::query_as("SELECT version,renewals_paused FROM plans WHERE id=$1 AND NOT deleted FOR UPDATE")
+    let (current, was_paused, old_rate): (i64, bool, i64) =
+        sqlx::query_as("SELECT version,renewals_paused,metered_rate FROM plans WHERE id=$1 AND NOT deleted FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
@@ -151,10 +167,13 @@ pub async fn update_plan(
     if b.version != current {
         return Err(bad("套餐已变化，请刷新后重新编辑"));
     }
+    if (old_rate > 0) != (b.metered_rate.unwrap_or(0) > 0) {
+        return Err(bad("已建套餐的计费模式不能直接转换，请新建套餐"));
+    }
     let paused = b.renewals_paused.unwrap_or(was_paused);
     sqlx::query(
         "UPDATE plans SET name=$1,description=$2,price_cents=$3,traffic_bytes=$4,enabled=$5,
-         device_limit=$6,prices=$7,listed=$8,renewals_paused=$10,version=version+1 WHERE id=$9",
+         device_limit=$6,prices=$7,listed=$8,renewals_paused=$10,metered_rate=$11,metered_min=$12,version=version+1 WHERE id=$9",
     )
     .bind(b.name.trim())
     .bind(b.description)
@@ -165,7 +184,7 @@ pub async fn update_plan(
     .bind(&b.prices)
     .bind(b.listed)
     .bind(id)
-    .bind(paused)
+    .bind(paused).bind(b.metered_rate.unwrap_or(0)).bind(b.metered_min.unwrap_or(0))
     .execute(&mut *tx)
     .await?;
     if paused != was_paused {
@@ -735,12 +754,27 @@ pub async fn assign(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| bad("用户不存在或已停用"))?;
-    let plan =
-        sqlx::query("SELECT prices,traffic_bytes,duration_days FROM plans WHERE id=$1 AND enabled AND NOT deleted FOR SHARE")
-            .bind(b.plan_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| bad("套餐不存在或已停用"))?;
+    let plan = sqlx::query("SELECT * FROM plans WHERE id=$1 AND enabled AND NOT deleted FOR SHARE")
+        .bind(b.plan_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| bad("套餐不存在或已停用"))?;
+    if plan.get::<i64, _>("metered_rate") > 0 {
+        if b.one_time == Some(true) {
+            return Err(bad("按量套餐不支持一次性开通方式"));
+        }
+        let id = crate::metered::activate(&s, &mut tx, b.user_id, &plan).await?;
+        auth::event(
+            &mut tx,
+            Some(a.user.id),
+            "grant.assign",
+            Some(b.user_id),
+            &client_ip(&s, &h, peer),
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(Json(json!({"id":id})));
+    }
     let prices: Value = plan.get("prices");
     let once_only = crate::billing::one_time_only(&prices);
     let one_time = b.one_time.unwrap_or(once_only);
@@ -807,11 +841,15 @@ pub(crate) async fn active_grant(s: &App, uid: i64) -> Api<Option<Value>> {
 }
 pub(crate) fn usable(g: &Value) -> bool {
     g["plan_enabled"] == true
-        && g["upload"]
-            .as_i64()
-            .unwrap_or(i64::MAX)
-            .saturating_add(g["download"].as_i64().unwrap_or(i64::MAX))
-            < g["quota_bytes"].as_i64().unwrap_or(0)
+        && (if g["metered_rate"].as_i64().unwrap_or(0) > 0 {
+            g["metered_paused"] == false
+        } else {
+            g["upload"]
+                .as_i64()
+                .unwrap_or(i64::MAX)
+                .saturating_add(g["download"].as_i64().unwrap_or(i64::MAX))
+                < g["quota_bytes"].as_i64().unwrap_or(0)
+        })
         && (g["one_time"] == true
             || g["expires_at"]
                 .as_str()
@@ -856,8 +894,12 @@ pub async fn my_subscription(State(s): State<App>, h: HeaderMap) -> Api<Json<Val
     } else {
         vec![]
     };
+    let balance: i64 = sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1")
+        .bind(a.user.id)
+        .fetch_one(&s.db)
+        .await?;
     Ok(Json(
-        json!({"grant":grant,"nodes":nodes,"url":url,"plans":plans,"allow_rotate":crate::operations::load(&s).await?.allow_rotate,"private_doh":crate::private_doh::user_status(&s,a.user.id).await?}),
+        json!({"balance_cents":balance,"grant":grant,"nodes":nodes,"url":url,"plans":plans,"allow_rotate":crate::operations::load(&s).await?.allow_rotate,"private_doh":crate::private_doh::user_status(&s,a.user.id).await?}),
     ))
 }
 pub async fn rotate_subscription(
@@ -1212,7 +1254,7 @@ pub(crate) async fn desired_inner(s: App, h: HeaderMap, id: i64) -> Api<Response
         node_plans.entry(row.get("node_id")).or_default().push(plan);
     }
     let plan_ids = plan_ids.into_iter().collect::<Vec<_>>();
-    let users=sqlx::query("SELECT g.id,g.user_id,g.plan_id,g.expires_at,c.password FROM grants g JOIN users u ON u.id=g.user_id JOIN proxy_credentials c ON c.user_id=u.id JOIN plans p ON p.id=g.plan_id WHERE g.plan_id=ANY($1) AND u.enabled AND NOT u.subscription_frozen AND g.enabled AND p.enabled AND g.expires_at>now() AND g.upload+g.download<g.quota_bytes ORDER BY g.id").bind(&plan_ids).fetch_all(&mut *tx).await?;
+    let users=sqlx::query("SELECT g.id,g.user_id,g.plan_id,g.expires_at,c.password FROM grants g JOIN users u ON u.id=g.user_id JOIN proxy_credentials c ON c.user_id=u.id JOIN plans p ON p.id=g.plan_id WHERE g.plan_id=ANY($1) AND u.enabled AND NOT u.subscription_frozen AND g.enabled AND p.enabled AND g.expires_at>now() AND grant_has_traffic(g) ORDER BY g.id").bind(&plan_ids).fetch_all(&mut *tx).await?;
     let grant_ids: Vec<i64> = users.iter().map(|u| u.get("id")).collect();
     sqlx::query("INSERT INTO server_grants(server_id,grant_id) SELECT $1,g.id FROM unnest($2::bigint[]) g(id) WHERE NOT EXISTS(SELECT 1 FROM server_grants old WHERE old.server_id=$1 AND old.grant_id=g.id) ON CONFLICT DO NOTHING").bind(id).bind(&grant_ids).execute(&mut *tx).await?;
     let mut by_plan =
@@ -1478,6 +1520,13 @@ async fn heartbeat_traced(
     let mut connection = trace.acquire(&s.db).await?;
     let sql_timer = trace.phase(crate::diagnostics::Phase::Sql);
     let mut tx = connection.begin().await?;
+    let ids: Vec<i64> = usage.values().map(|u| u.grant_id).collect();
+    let has_metered = !ids.is_empty() && sqlx::query_scalar::<_,bool>(
+        "SELECT EXISTS(SELECT 1 FROM grants WHERE id=ANY($1) AND metered_rate>0 AND NOT metered_paused)"
+    ).bind(&ids).fetch_one(&mut *tx).await?;
+    if has_metered {
+        crate::billing::lock(&mut tx).await?;
+    }
     // Serialize reports and fence token rotation without blocking device-table
     // foreign-key KEY SHARE checks. Neither this transaction nor inventory updates
     // change the referenced server primary key.
@@ -1495,22 +1544,23 @@ async fn heartbeat_traced(
         if !permission.get::<bool, _>("node_ok") {
             return Err(bad("节点流量未获授权"));
         }
-        let ids: Vec<i64> = usage.values().map(|u| u.grant_id).collect();
-        let locked =
-            sqlx::query("SELECT id,user_id FROM grants WHERE id=ANY($1) ORDER BY id FOR UPDATE")
-                .bind(&ids)
-                .fetch_all(&mut *tx)
-                .await?;
-        let owners: std::collections::HashMap<i64, i64> = locked
+        let locked = sqlx::query(
+            "SELECT id,user_id,metered_rate FROM grants WHERE id=ANY($1) ORDER BY id FOR UPDATE",
+        )
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        let owners: std::collections::HashMap<i64, (i64, i64)> = locked
             .into_iter()
-            .map(|r| (r.get("id"), r.get("user_id")))
+            .map(|r| (r.get("id"), (r.get("user_id"), r.get("metered_rate"))))
             .collect();
         sqlx::query("INSERT INTO usage_cursors(server_id,run_id,grant_id,node_id,multiplier_bps) SELECT $2,run_id,grant_id,node_id,multiplier_bps FROM jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint,multiplier_bps int) WHERE NOT EXISTS(SELECT 1 FROM usage_cursors c WHERE c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id) ON CONFLICT DO NOTHING").bind(&input).bind(id).execute(&mut *tx).await?;
         let rows=sqlx::query("SELECT c.* FROM usage_cursors c JOIN jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint) ON c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id").bind(&input).bind(id).fetch_all(&mut *tx).await?;
+        let mut metered_bytes = std::collections::BTreeMap::<i64, i64>::new();
         let mut changes = Vec::with_capacity(rows.len());
         for old in rows {
             let gid: i64 = old.get("grant_id");
-            let Some(user_id) = owners.get(&gid) else {
+            let Some((user_id, rate)) = owners.get(&gid) else {
                 return Err(bad("计量授权已不存在"));
             };
             let nid: i64 = old.get("node_id");
@@ -1542,10 +1592,30 @@ async fn heartbeat_traced(
                     "large usage counter jump detected"
                 );
             }
-            changes.push(json!({"run_id":run,"grant_id":gid,"node_id":nid,"user_id":user_id,"upload":up,"download":down,"delta_up":up-before_up,"delta_down":down-before_down,"billed_up":charge(up,before_up),"billed_down":charge(down,before_down)}));
+            let billed_up = charge(up, before_up);
+            let billed_down = charge(down, before_down);
+            if has_metered && *rate > 0 {
+                let sum = metered_bytes.entry(gid).or_default();
+                *sum = sum
+                    .checked_add(billed_up)
+                    .and_then(|v| v.checked_add(billed_down))
+                    .ok_or_else(|| bad("计量流量超出范围"))?;
+            }
+            changes.push(json!({"run_id":run,"grant_id":gid,"node_id":nid,"user_id":user_id,"upload":up,"download":down,"delta_up":up-before_up,"delta_down":down-before_down,"billed_up":billed_up,"billed_down":billed_down}));
         }
         if !changes.is_empty() {
             sqlx::query("WITH input AS (SELECT * FROM jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint,user_id bigint,upload bigint,download bigint,delta_up bigint,delta_down bigint,billed_up bigint,billed_down bigint)), charged AS (UPDATE grants g SET upload=g.upload+x.up,download=g.download+x.down FROM (SELECT grant_id,sum(billed_up)::bigint up,sum(billed_down)::bigint down FROM input GROUP BY grant_id) x WHERE g.id=x.grant_id AND g.id=ANY($3::bigint[]) AND (x.up>0 OR x.down>0) RETURNING g.id), daily AS (INSERT INTO daily_usage(day,user_id,node_id,upload,download,billed_upload,billed_download) SELECT (now() AT TIME ZONE 'Asia/Hong_Kong')::date,user_id,node_id,sum(delta_up),sum(delta_down),sum(billed_up),sum(billed_down) FROM input WHERE delta_up>0 OR delta_down>0 GROUP BY user_id,node_id ORDER BY user_id,node_id ON CONFLICT(day,user_id,node_id) DO UPDATE SET upload=daily_usage.upload+EXCLUDED.upload,download=daily_usage.download+EXCLUDED.download,billed_upload=daily_usage.billed_upload+EXCLUDED.billed_upload,billed_download=daily_usage.billed_download+EXCLUDED.billed_download RETURNING user_id) UPDATE usage_cursors c SET upload=x.upload,download=x.download,updated_at=now() FROM input x WHERE c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id").bind(json!(changes)).bind(id).bind(&ids).execute(&mut *tx).await?;
+            if !metered_bytes.is_empty() {
+                let (grants, bytes): (Vec<i64>, Vec<i64>) = metered_bytes.into_iter().unzip();
+                sqlx::query(
+                    "SELECT settle_metered_traffic(gid, billed) FROM
+                     unnest($1::bigint[], $2::bigint[]) AS deltas(gid,billed) ORDER BY gid",
+                )
+                .bind(&grants)
+                .bind(&bytes)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
     if let Some(inventory) = &b.inventory {
@@ -1641,6 +1711,9 @@ fn protocol_label(protocol: &str) -> String {
 }
 
 fn subscription_info(g: &Value) -> String {
+    if g["metered_rate"].as_i64().unwrap_or(0) > 0 {
+        return format!("upload={}; download={}", g["upload"], g["download"]);
+    }
     let mut info = format!(
         "upload={}; download={}; total={}",
         g["upload"], g["download"], g["quota_bytes"]

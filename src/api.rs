@@ -156,7 +156,7 @@ pub async fn users(
         .bind(plan)
         .fetch_one(&s.db)
         .await?;
-    let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT (to_jsonb(users)-'password_hash')||jsonb_build_object('online_devices',(SELECT count(DISTINCT ip) FROM online_devices WHERE user_id=users.id AND admitted AND last_seen>now()-interval '15 seconds'),'grant',(SELECT grant_public(g)||jsonb_build_object('plan_name',p.name) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now())){filter} ORDER BY id DESC LIMIT $5 OFFSET $4")).bind(q).bind(enabled).bind(plan).bind((page-1)*size).bind(size).fetch_all(&s.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT (to_jsonb(users)-'password_hash')||jsonb_build_object('available_balance_cents',available_balance(users),'online_devices',(SELECT count(DISTINCT ip) FROM online_devices WHERE user_id=users.id AND admitted AND last_seen>now()-interval '15 seconds'),'grant',(SELECT grant_public(g)||jsonb_build_object('plan_name',p.name) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now())){filter} ORDER BY id DESC LIMIT $5 OFFSET $4")).bind(q).bind(enabled).bind(plan).bind((page-1)*size).bind(size).fetch_all(&s.db).await?;
     Ok(Json(
         json!({"items":rows,"total":total,"page":page,"page_size":size}),
     ))

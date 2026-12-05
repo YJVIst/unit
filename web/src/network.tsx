@@ -433,7 +433,7 @@ export function SubscriptionPage() {
             {g && g.metered_rate > 0 && (
               <div className="subscription-renew">
                 <p>
-                  余额用尽后暂停节点，钱包达到 ¥
+                  流量费累计满 ¥1 合并扣款。余额不足 ¥1 时可继续使用，用尽后立即结清并暂停节点。钱包达到 ¥
                   {(g.metered_min / 100).toFixed(2)} 后自动恢复。
                 </p>
                 <div className="row-actions">

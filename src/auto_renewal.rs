@@ -45,7 +45,7 @@ pub async fn get(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     let mut result = pref.unwrap_or(
         json!({"enabled":false,"cycle":"monthly","version":0,"status":"disabled","message":""}),
     );
-    let balance: i64 = sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1")
+    let balance: i64 = sqlx::query_scalar("SELECT available_balance(u) FROM users u WHERE id=$1")
         .bind(a.user.id)
         .fetch_one(&mut *tx)
         .await?;
@@ -136,7 +136,7 @@ async fn state(
 async fn attempt(s: &App, uid: i64) -> Api<()> {
     let mut tx = s.db.begin().await?;
     billing::lock(&mut tx).await?;
-    let pref = sqlx::query("SELECT r.*,u.email,u.name,u.balance_cents FROM auto_renewals r JOIN users u ON u.id=r.user_id WHERE r.user_id=$1 AND r.enabled AND u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL FOR UPDATE OF r").bind(uid).fetch_optional(&mut *tx).await?;
+    let pref = sqlx::query("SELECT r.*,u.email,u.name,available_balance(u) AS balance_cents FROM auto_renewals r JOIN users u ON u.id=r.user_id WHERE r.user_id=$1 AND r.enabled AND u.enabled AND NOT u.subscription_frozen AND u.deleted_at IS NULL FOR UPDATE OF r").bind(uid).fetch_optional(&mut *tx).await?;
     let Some(pref) = pref else { return Ok(()) };
     let g = sqlx::query("SELECT g.*,p.name,p.renewals_paused FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=$1 AND g.enabled FOR UPDATE OF g").bind(uid).fetch_optional(&mut *tx).await?;
     let now = Utc::now();

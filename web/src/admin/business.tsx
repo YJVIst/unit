@@ -101,7 +101,7 @@ function UserDrawer({
         ...u,
         password: "",
         inviter_email: u.inviter_email || "",
-        balance: (u.balance_cents / 100).toFixed(2),
+        balance: ((u.available_balance_cents ?? u.balance_cents) / 100).toFixed(2),
         device_limit: u.device_limit ?? "",
         commission: u.commission_bps == null ? "" : u.commission_bps / 100,
         plan_id: g?.plan_id || "",
@@ -162,6 +162,7 @@ function UserDrawer({
                   f.commission === ""
                     ? null
                     : Math.round(Number(f.commission) * 100),
+                expected_balance_cents: f.available_balance_cents ?? f.balance_cents,
                 balance_cents: Math.round(Number(f.balance) * 100),
                 enabled: f.enabled,
                 subscription_frozen: !!f.subscription_frozen,
@@ -580,7 +581,7 @@ export function MembersPage() {
                       : "—"}
                   </td>
                   <td>{u.online_devices}</td>
-                  <td>{money(u.balance_cents)}</td>
+                  <td>{money(u.available_balance_cents ?? u.balance_cents)}</td>
                   <td>
                     <span className={"badge " + (u.enabled ? "green" : "red")}>
                       {u.enabled ? "已启用" : "已停用"}

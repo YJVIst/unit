@@ -525,6 +525,7 @@ async fn run() -> Result<()> {
                     tick.tick().await;
                     for result in [
                         billing::expire(&jobs).await,
+                        metered::settle_idle(&jobs).await,
                         auto_renewal::run(&jobs).await,
                         operations::reset_due(&jobs).await,
                         operations::close_unanswered(&jobs).await,

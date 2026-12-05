@@ -59,6 +59,9 @@ export function WalletPage() {
       <section className="card wallet-hero">
         <span>可用余额</span>
         <strong>{money(data.data?.balance_cents || 0)}</strong>
+        {!!data.data?.metered_pending_cents && (
+          <small>可用余额已扣除待结流量费 {money(data.data.metered_pending_cents)}，入账后可在流水中查看。</small>
+        )}
         <div className="row-actions">
           <button className="primary" onClick={() => open("topup")}>
             充值余额

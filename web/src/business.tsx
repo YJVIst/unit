@@ -359,7 +359,7 @@ export function StorePage() {
           <div className="stack-form">
             <p>
               每 GB {money(plan.metered_rate)}
-              ，上传和下载按节点倍率计算。开通时不扣款，使用后从钱包结算。
+              ，上传和下载按节点倍率计算。可用余额随用量上报更新，流量费累计满 ¥1 合并扣款。连续 5 分钟没有新增用量时，系统会结清已满 1 分的尾款。
             </p>
             <p>
               钱包余额 {money(data.data?.balance_cents ?? 0)}

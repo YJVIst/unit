@@ -76,8 +76,8 @@ go version
 
 ```bash
 cd /opt/astriva-build
-git clone --depth 1 --branch v0.24.11 https://github.com/YJVIst/unit.git
-git clone --depth 1 --branch v0.24.11 https://github.com/YJVIst/Astriva.git
+git clone --depth 1 --branch v0.24.12 https://github.com/YJVIst/unit.git
+git clone --depth 1 --branch v0.24.12 https://github.com/YJVIst/Astriva.git
 cd unit
 npm --prefix web ci
 npm --prefix web run build

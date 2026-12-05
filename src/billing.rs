@@ -411,6 +411,7 @@ pub(crate) async fn create_in_transaction(
     Ok(o)
 }
 pub async fn ledger(tx: &mut Tx<'_>, uid: i64, delta: i64, kind: &str, order: i64) -> Api<()> {
+    crate::metered::flush(tx, uid).await?;
     let after:Option<i64>=sqlx::query_scalar("UPDATE users SET balance_cents=balance_cents+$1,edit_version=edit_version+1 WHERE id=$2 AND balance_cents+$1 BETWEEN 0 AND 100000000000 RETURNING balance_cents").bind(delta).bind(uid).fetch_optional(&mut **tx).await?;
     let after = after.ok_or_else(|| bad("余额不足或余额超出上限"))?;
     sqlx::query("INSERT INTO balance_ledger(user_id,delta_cents,balance_after,kind,order_id) VALUES($1,$2,$3,$4,$5)").bind(uid).bind(delta).bind(after).bind(kind).bind(order).execute(&mut **tx).await?;
@@ -489,6 +490,7 @@ pub(crate) async fn fulfill(s: &App, tx: &mut Tx<'_>, o: &PgRow) -> Api<()> {
         crate::telegram::purchase(tx, o.get("id")).await?;
         return Ok(());
     }
+    crate::metered::flush(tx, uid).await?;
     let plan: i64 = o.get("plan_id");
     let months: i32 = o.get("months");
     let reset = o.get::<String, _>("cycle") == "reset";
@@ -920,7 +922,7 @@ pub async fn checkout(
             json!({"url":url,"held_cents":p.get::<i64,_>("held_cents"),"external_cents":p.get::<i64,_>("amount_cents"),"fee_cents":p.get::<i64,_>("fee_cents"),"fee_bps":p.get::<i32,_>("fee_bps")}),
         ));
     }
-    let balance: i64 = sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1 FOR UPDATE")
+    let balance: i64 = sqlx::query_scalar("SELECT available_balance(u) FROM users u WHERE id=$1 FOR UPDATE")
         .bind(a.user.id)
         .fetch_one(&mut *tx)
         .await?;

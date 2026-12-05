@@ -16,7 +16,19 @@ async function pageFor(email, password, width) {
   page.on("pageerror", error => errors.push(error.message));
   return page;
 }
-try {
+async function checkLowBalance() {
+  const page = await pageFor("usage@example.test", process.env.METERED_TEST_BUYER, 1280);
+  await page.goto("/app/wallet");
+  const wallet = page.locator(".wallet-hero");
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(wallet.locator("strong")).toHaveText("¥0.18");
+    await expect(wallet.getByText(/待结流量费.*0\.12/)).toBeVisible();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  }
+  console.log("PASS desktop and mobile displays for 18 cents available and 12 cents pending");
+}
+async function checkPlans() {
   const admin = await pageFor("admin@example.test", process.env.METERED_TEST_ADMIN, 1280);
   await admin.goto("/admin/plans");
   await admin.getByRole("button", { name: "创建套餐", exact: true }).click();
@@ -46,6 +58,11 @@ try {
   await expect(user.getByRole("heading",{name:"尚未开通套餐"})).toBeVisible();
   assert.deepEqual(errors,[]);
   console.log("PASS desktop and mobile plan form, metered purchase, subscription display, manual stop");
+}
+try {
+  if (process.argv[2] === "low-balance") await checkLowBalance();
+  else await checkPlans();
+  assert.deepEqual(errors, []);
 } finally {
   await browser.close();
 }

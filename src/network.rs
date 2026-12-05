@@ -781,6 +781,7 @@ pub async fn assign(
     if (one_time && !prices["one_time"].is_number()) || (!one_time && once_only) {
         return Err(bad("开通方式与套餐价格不符，请重新选择"));
     }
+    crate::metered::flush(&mut tx, b.user_id).await?;
     crate::commerce::ensure_credentials(&s, &mut tx, b.user_id).await?;
     sqlx::query("UPDATE grants SET enabled=false WHERE user_id=$1 AND enabled")
         .bind(b.user_id)
@@ -820,11 +821,15 @@ pub async fn revoke_grant(
 ) -> Api<Json<Value>> {
     let a = auth::admin(&s, &h, true).await?;
     let mut tx = s.db.begin().await?;
+    crate::billing::lock(&mut tx).await?;
     let uid: Option<i64> =
         sqlx::query_scalar("UPDATE grants SET enabled=false WHERE id=$1 RETURNING user_id")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
+    if let Some(user_id) = uid {
+        crate::metered::flush(&mut tx, user_id).await?;
+    }
     auth::event(
         &mut tx,
         Some(a.user.id),
@@ -894,7 +899,7 @@ pub async fn my_subscription(State(s): State<App>, h: HeaderMap) -> Api<Json<Val
     } else {
         vec![]
     };
-    let balance: i64 = sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1")
+    let balance: i64 = sqlx::query_scalar("SELECT available_balance(u) FROM users u WHERE id=$1")
         .bind(a.user.id)
         .fetch_one(&s.db)
         .await?;
@@ -1556,7 +1561,7 @@ async fn heartbeat_traced(
             .collect();
         sqlx::query("INSERT INTO usage_cursors(server_id,run_id,grant_id,node_id,multiplier_bps) SELECT $2,run_id,grant_id,node_id,multiplier_bps FROM jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint,multiplier_bps int) WHERE NOT EXISTS(SELECT 1 FROM usage_cursors c WHERE c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id) ON CONFLICT DO NOTHING").bind(&input).bind(id).execute(&mut *tx).await?;
         let rows=sqlx::query("SELECT c.* FROM usage_cursors c JOIN jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint) ON c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id").bind(&input).bind(id).fetch_all(&mut *tx).await?;
-        let mut metered_bytes = std::collections::BTreeMap::<i64, i64>::new();
+        let mut metered_users = std::collections::BTreeSet::new();
         let mut changes = Vec::with_capacity(rows.len());
         for old in rows {
             let gid: i64 = old.get("grant_id");
@@ -1594,25 +1599,16 @@ async fn heartbeat_traced(
             }
             let billed_up = charge(up, before_up);
             let billed_down = charge(down, before_down);
-            if has_metered && *rate > 0 {
-                let sum = metered_bytes.entry(gid).or_default();
-                *sum = sum
-                    .checked_add(billed_up)
-                    .and_then(|v| v.checked_add(billed_down))
-                    .ok_or_else(|| bad("计量流量超出范围"))?;
+            if has_metered && *rate > 0 && (billed_up > 0 || billed_down > 0) {
+                metered_users.insert(*user_id);
             }
             changes.push(json!({"run_id":run,"grant_id":gid,"node_id":nid,"user_id":user_id,"upload":up,"download":down,"delta_up":up-before_up,"delta_down":down-before_down,"billed_up":billed_up,"billed_down":billed_down}));
         }
         if !changes.is_empty() {
-            sqlx::query("WITH input AS (SELECT * FROM jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint,user_id bigint,upload bigint,download bigint,delta_up bigint,delta_down bigint,billed_up bigint,billed_down bigint)), charged AS (UPDATE grants g SET upload=g.upload+x.up,download=g.download+x.down FROM (SELECT grant_id,sum(billed_up)::bigint up,sum(billed_down)::bigint down FROM input GROUP BY grant_id) x WHERE g.id=x.grant_id AND g.id=ANY($3::bigint[]) AND (x.up>0 OR x.down>0) RETURNING g.id), daily AS (INSERT INTO daily_usage(day,user_id,node_id,upload,download,billed_upload,billed_download) SELECT (now() AT TIME ZONE 'Asia/Hong_Kong')::date,user_id,node_id,sum(delta_up),sum(delta_down),sum(billed_up),sum(billed_down) FROM input WHERE delta_up>0 OR delta_down>0 GROUP BY user_id,node_id ORDER BY user_id,node_id ON CONFLICT(day,user_id,node_id) DO UPDATE SET upload=daily_usage.upload+EXCLUDED.upload,download=daily_usage.download+EXCLUDED.download,billed_upload=daily_usage.billed_upload+EXCLUDED.billed_upload,billed_download=daily_usage.billed_download+EXCLUDED.billed_download RETURNING user_id) UPDATE usage_cursors c SET upload=x.upload,download=x.download,updated_at=now() FROM input x WHERE c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id").bind(json!(changes)).bind(id).bind(&ids).execute(&mut *tx).await?;
-            if !metered_bytes.is_empty() {
-                let (grants, bytes): (Vec<i64>, Vec<i64>) = metered_bytes.into_iter().unzip();
-                sqlx::query(
-                    "SELECT settle_metered_traffic(gid, billed) FROM
-                     unnest($1::bigint[], $2::bigint[]) AS deltas(gid,billed) ORDER BY gid",
-                )
-                .bind(&grants)
-                .bind(&bytes)
+            sqlx::query("WITH input AS (SELECT * FROM jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint,user_id bigint,upload bigint,download bigint,delta_up bigint,delta_down bigint,billed_up bigint,billed_down bigint)), charged AS (UPDATE grants g SET upload=g.upload+x.up,download=g.download+x.down,metered_last_usage=CASE WHEN g.metered_rate>0 AND NOT g.metered_paused THEN clock_timestamp() ELSE g.metered_last_usage END FROM (SELECT grant_id,sum(billed_up)::bigint up,sum(billed_down)::bigint down FROM input GROUP BY grant_id) x WHERE g.id=x.grant_id AND g.id=ANY($3::bigint[]) AND (x.up>0 OR x.down>0) RETURNING g.id), daily AS (INSERT INTO daily_usage(day,user_id,node_id,upload,download,billed_upload,billed_download) SELECT (now() AT TIME ZONE 'Asia/Hong_Kong')::date,user_id,node_id,sum(delta_up),sum(delta_down),sum(billed_up),sum(billed_down) FROM input WHERE delta_up>0 OR delta_down>0 GROUP BY user_id,node_id ORDER BY user_id,node_id ON CONFLICT(day,user_id,node_id) DO UPDATE SET upload=daily_usage.upload+EXCLUDED.upload,download=daily_usage.download+EXCLUDED.download,billed_upload=daily_usage.billed_upload+EXCLUDED.billed_upload,billed_download=daily_usage.billed_download+EXCLUDED.billed_download RETURNING user_id) UPDATE usage_cursors c SET upload=x.upload,download=x.download,updated_at=now() FROM input x WHERE c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id").bind(json!(changes)).bind(id).bind(&ids).execute(&mut *tx).await?;
+            if !metered_users.is_empty() {
+                sqlx::query("SELECT settle_metered_wallet(uid,false) FROM unnest($1::bigint[]) AS ids(uid) ORDER BY uid")
+                .bind(metered_users.into_iter().collect::<Vec<_>>())
                 .execute(&mut *tx)
                 .await?;
             }

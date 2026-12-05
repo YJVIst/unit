@@ -12,6 +12,7 @@ pub async fn activate(
     uid: i64,
     plan: &PgRow,
 ) -> Api<i64> {
+    flush(tx, uid).await?;
     let balance: i64 =
         sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1 AND enabled FOR UPDATE")
             .bind(uid)
@@ -88,6 +89,7 @@ pub async fn select(
         let grant = current
             .filter(|g| g.get::<i64, _>("metered_rate") > 0)
             .ok_or_else(|| bad("没有可停用的按量套餐"))?;
+        flush(&mut tx, uid).await?;
         sqlx::query("UPDATE grants SET enabled=false WHERE id=$1")
             .bind(grant.get::<i64, _>("id"))
             .execute(&mut *tx)
@@ -101,4 +103,45 @@ pub async fn select(
     auth::event(&mut tx, Some(uid), action, Some(uid), "").await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
+}
+
+/// Settle all reported usage before another wallet or subscription operation.
+/// Like the report path, callers hold billing::lock until commit.
+pub(crate) async fn flush(tx: &mut Transaction<'_, Postgres>, uid: i64) -> Api<()> {
+    sqlx::query("SELECT settle_metered_wallet($1,true)")
+        .bind(uid)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn settle_idle(s: &App) -> Api<()> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT s.user_id FROM metered_unsettled_usage s JOIN users u ON u.id=s.user_id
+         GROUP BY s.user_id,u.metered_remainder
+         HAVING max(s.metered_last_usage) <= now()-interval '5 minutes'
+            AND sum(s.billed_bytes*s.metered_rate)+u.metered_remainder>=1073741824
+         ORDER BY max(s.metered_last_usage),s.user_id LIMIT 128",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut tx = s.db.begin().await?;
+    billing::lock(&mut tx).await?;
+    // A heartbeat or wallet operation may have won the lock since the scan.
+    sqlx::query(
+        "SELECT settle_metered_wallet(s.user_id,true) FROM metered_unsettled_usage s
+         JOIN users u ON u.id=s.user_id WHERE s.user_id=ANY($1)
+         GROUP BY s.user_id,u.metered_remainder
+         HAVING max(s.metered_last_usage)<=now()-interval '5 minutes'
+            AND sum(s.billed_bytes*s.metered_rate)+u.metered_remainder>=1073741824
+         ORDER BY s.user_id",
+    )
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }

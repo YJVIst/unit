@@ -120,6 +120,7 @@ pub async fn withdraw(
     if !c.withdrawal_enabled || !c.withdrawal_methods.contains(&b.method) {
         return Err(bad("此提现方式尚未开放"));
     }
+    crate::metered::flush(&mut tx, a.user.id).await?;
     let balance: i64 =
         sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1 AND enabled FOR UPDATE")
             .bind(a.user.id)
@@ -212,6 +213,7 @@ pub async fn settle_withdrawal(
     let uid: i64 = w.get("user_id");
     let tid: i64 = w.get("ticket_id");
     if b.status == "rejected" {
+        crate::metered::flush(&mut tx, uid).await?;
         let amount: i64 = w.get("amount_cents");
         let after:i64=sqlx::query_scalar("UPDATE users SET balance_cents=balance_cents+$1,edit_version=edit_version+1 WHERE id=$2 RETURNING balance_cents").bind(amount).bind(uid).fetch_one(&mut *tx).await?;
         sqlx::query("INSERT INTO balance_ledger(user_id,delta_cents,balance_after,kind,withdrawal_id,actor_id) VALUES($1,$2,$3,'withdrawal_return',$4,$5)").bind(uid).bind(amount).bind(after).bind(id).bind(a.user.id).execute(&mut *tx).await?;

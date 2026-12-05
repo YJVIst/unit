@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::net::SocketAddr;
-const USER_VIEW: &str = "SELECT (to_jsonb(u)-'password_hash')||jsonb_build_object('inviter_email',(SELECT email FROM users WHERE id=u.inviter_id),'grant',(SELECT grant_public(g)||jsonb_build_object('plan_name',p.name) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=u.id AND g.enabled AND g.expires_at>now()),'online_devices',(SELECT count(DISTINCT ip) FROM online_devices WHERE user_id=u.id AND admitted AND last_seen>now()-interval '15 seconds')) FROM users u";
+const USER_VIEW: &str = "SELECT (to_jsonb(u)-'password_hash')||jsonb_build_object('available_balance_cents',available_balance(u),'inviter_email',(SELECT email FROM users WHERE id=u.inviter_id),'grant',(SELECT grant_public(g)||jsonb_build_object('plan_name',p.name) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=u.id AND g.enabled AND g.expires_at>now()),'online_devices',(SELECT count(DISTINCT ip) FROM online_devices WHERE user_id=u.id AND admitted AND last_seen>now()-interval '15 seconds')) FROM users u";
 pub async fn user_detail(
     State(s): State<App>,
     h: HeaderMap,
@@ -36,6 +36,7 @@ pub struct UserEdit {
     pub inviter_email: String,
     pub commission_bps: Option<i64>,
     pub balance_cents: i64,
+    pub expected_balance_cents: Option<i64>,
     pub enabled: bool,
     pub subscription_frozen: Option<bool>,
     pub role: String,
@@ -120,10 +121,23 @@ pub async fn edit_user(
     if existing.is_some() {
         return Err(bad("邮箱已被使用"));
     }
-    let previous_balance: i64 = old.get("balance_cents");
-    sqlx::query("UPDATE users SET name=$1,email=$2,password_hash=COALESCE($3,password_hash),inviter_id=$4,balance_cents=$5,enabled=$6,role=$7,device_limit=$8,commission_bps=$10,edit_version=edit_version+1 WHERE id=$9").bind(name).bind(&email).bind(&hash).bind(inviter).bind(b.balance_cents).bind(b.enabled).bind(&b.role).bind(b.device_limit).bind(id).bind(b.commission_bps).execute(&mut *tx).await?;
-    if previous_balance != b.balance_cents {
-        sqlx::query("INSERT INTO balance_ledger(user_id,delta_cents,balance_after,kind,actor_id) VALUES($1,$2,$3,'admin_adjustment',$4)").bind(id).bind(b.balance_cents-previous_balance).bind(b.balance_cents).bind(a.user.id).execute(&mut *tx).await?;
+    crate::metered::flush(&mut tx, id).await?;
+    let previous_balance: i64 = sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1")
+        .bind(id).fetch_one(&mut *tx).await?;
+    // Old clients edit the posted balance. New clients edit the available balance
+    // shown when the form opened. An unrelated edit must never refund pending usage.
+    let original_balance = b.expected_balance_cents.unwrap_or_else(|| old.get("balance_cents"));
+    let target_balance = if b.balance_cents == original_balance {
+        previous_balance
+    } else {
+        if b.expected_balance_cents.is_some_and(|n| n != previous_balance) {
+            return Err(bad("可用余额已变化，请刷新后重新确认调整金额"));
+        }
+        b.balance_cents
+    };
+    sqlx::query("UPDATE users SET name=$1,email=$2,password_hash=COALESCE($3,password_hash),inviter_id=$4,balance_cents=$5,enabled=$6,role=$7,device_limit=$8,commission_bps=$10,edit_version=edit_version+1 WHERE id=$9").bind(name).bind(&email).bind(&hash).bind(inviter).bind(target_balance).bind(b.enabled).bind(&b.role).bind(b.device_limit).bind(id).bind(b.commission_bps).execute(&mut *tx).await?;
+    if previous_balance != target_balance {
+        sqlx::query("INSERT INTO balance_ledger(user_id,delta_cents,balance_after,kind,actor_id) VALUES($1,$2,$3,'admin_adjustment',$4)").bind(id).bind(target_balance-previous_balance).bind(target_balance).bind(a.user.id).execute(&mut *tx).await?;
     }
     if !b.enabled
         || hash.is_some()
@@ -274,7 +288,7 @@ pub async fn my_orders(
 }
 pub async fn wallet(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     let a = auth::require(&s, &h, false).await?;
-    let balance: i64 = sqlx::query_scalar("SELECT balance_cents FROM users WHERE id=$1")
+    let (posted, balance): (i64, i64) = sqlx::query_as("SELECT balance_cents,available_balance(u) FROM users u WHERE id=$1")
         .bind(a.user.id)
         .fetch_one(&s.db)
         .await?;
@@ -287,7 +301,7 @@ pub async fn wallet(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     let c = crate::security::load(&s).await?;
     let withdrawals:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(w)-'idempotency' FROM withdrawals w WHERE user_id=$1 ORDER BY id DESC LIMIT 100").bind(a.user.id).fetch_all(&s.db).await?;
     Ok(Json(
-        json!({"balance_cents":balance,"items":items,"withdrawal_enabled":c.withdrawal_enabled,"withdrawal_methods":c.withdrawal_methods,"withdrawals":withdrawals}),
+        json!({"balance_cents":balance,"metered_pending_cents":posted-balance,"items":items,"withdrawal_enabled":c.withdrawal_enabled,"withdrawal_methods":c.withdrawal_methods,"withdrawals":withdrawals}),
     ))
 }
 pub async fn invitations(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {

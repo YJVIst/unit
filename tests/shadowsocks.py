@@ -35,8 +35,15 @@ try:
   else:assert 'plugin' not in out and 'plugin' not in cm
  for i in range(0,6,2):assert nodes[i]['users'][0]['password']==nodes[i+1]['users'][0]['password']
  raw=urllib.request.urlopen(url+'?format=base64').read();uris=base64.b64decode(raw).decode().splitlines();assert len(uris)==6
+ for address in (url, url+'?format=v2rayng'):
+  request=urllib.request.Request(address,headers={'User-Agent':'v2rayNG/2.3.13'})
+  with urllib.request.urlopen(request) as response:
+   assert response.headers.get_content_type()=='text/plain'
+   assert response.headers['X-Astriva-Excluded-Nodes']=='0'
+   assert base64.b64decode(response.read(),validate=True).decode().splitlines()==uris
  for uri,out in zip(uris,outs):
   p=urllib.parse.urlsplit(uri);assert p.scheme=='ss' and urllib.parse.unquote(p.username)==out['method'] and urllib.parse.unquote(p.password)==out['password'];assert bool(urllib.parse.parse_qs(p.query).get('plugin'))==('plugin' in out)
+ passed('v2rayNG automatic and explicit subscriptions match Base64 for all six SS2022 credential and obfuscation combinations')
  for fmt in ['stash','surge','surfboard']:
   response=urllib.request.urlopen(url+'?format='+fmt);raw=response.read().decode();assert response.headers['x-astriva-excluded-nodes']=='2'
   assert '2022-blake3-chacha20-poly1305' not in raw
@@ -51,9 +58,9 @@ try:
   subprocess.run([mihomo,'-t','-f',str(cfg),'-d',str(root/'mihomo-profile')],check=True,capture_output=True)
  passed('Stash/Surge/Surfboard filter unsupported ciphers, preserve multi-user keys/HTTP obfuscation; full Mihomo profile validates')
  passed('six SS2022 algorithm/obfuscation combinations, protocol-specific validation, secret isolation and three subscription formats')
- # Editing a node retains its key; changing protocol is rejected.
+ # Editing a node retains its key; unknown protocols are rejected.
  nid=next(iter(specs));before=nodes[0]['ss_server_key'];a.call('/admin/nodes/'+str(nid),'PUT',{**specs[nid],'name':'SS renamed'});assert a.call('/agent/config',headers=headers)[0]['nodes'][0]['ss_server_key']==before
- a.call('/admin/nodes/'+str(nid),'PUT',n['node'](sid,plan,'wrong protocol'),400)
+ a.call('/admin/nodes/'+str(nid),'PUT',n['node'](sid,plan,'wrong protocol',protocol='unknown'),400)
  # Retain a fixture for browser verification without exporting credentials to the repository.
  (root/'shadowsocks-fixture.json').write_text(json.dumps({'root':str(root),'admin_email':original['email'],'admin_password':original['secret'],'user_email':'user@example.test','user_password':original['newpw'],'server_id':sid,'plan_id':plan,'nodes':list(specs)}))
  core=os.environ.get('ASTRIVA_TEST_CORE');agent=os.environ.get('ASTRIVA_TEST_AGENT');agent_origin=os.environ.get('ASTRIVA_TEST_AGENT_ORIGIN')

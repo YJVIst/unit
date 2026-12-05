@@ -1,4 +1,4 @@
-//! v2rayNG 2.3.13 / v2rayN 7.25.6: independently selectable full Xray configs.
+//! v2rayN 7.25.6: independently selectable full Xray configs.
 use crate::{Api, bad, private_doh};
 use serde_json::{Value, json};
 
@@ -16,21 +16,21 @@ pub fn config(mut proxy: Value, name: &str, doh: Option<&private_doh::Profile>) 
     let settings = &proxy["settings"];
     let flat = if let Some(servers) = settings["servers"].as_array() {
         if servers.len() != 1 {
-            return Err(bad("v2rayNG 配置必须对应单个节点"));
+            return Err(bad("v2rayN 配置必须对应单个节点"));
         }
         servers[0].clone()
     } else if let Some(servers) = settings["vnext"].as_array() {
         if servers.len() != 1 {
-            return Err(bad("v2rayNG 配置必须对应单个节点"));
+            return Err(bad("v2rayN 配置必须对应单个节点"));
         }
         let server = &servers[0];
         let users = server["users"]
             .as_array()
             .filter(|v| v.len() == 1)
-            .ok_or_else(|| bad("v2rayNG 节点凭据无效"))?;
+            .ok_or_else(|| bad("v2rayN 节点凭据无效"))?;
         let mut flat = users[0].clone();
         if !flat.is_object() {
-            return Err(bad("v2rayNG 节点凭据无效"));
+            return Err(bad("v2rayN 节点凭据无效"));
         }
         flat["address"] = server["address"].clone();
         flat["port"] = server["port"].clone();
@@ -41,7 +41,7 @@ pub fn config(mut proxy: Value, name: &str, doh: Option<&private_doh::Profile>) 
     if flat["address"].as_str().is_none_or(str::is_empty)
         || flat["port"].as_u64().is_none_or(|v| v == 0 || v > 65535)
     {
-        return Err(bad("v2rayNG 节点连接信息无效"));
+        return Err(bad("v2rayN 节点连接信息无效"));
     }
     proxy["settings"] = flat;
     proxy["tag"] = json!("proxy");

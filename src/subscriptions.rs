@@ -20,7 +20,7 @@ pub struct Rendered {
 // UA chooses serialization only; authorization and subscription firewall checks stay unchanged.
 pub fn client_format<'a>(explicit: Option<&'a str>, ua: &str) -> &'a str {
     if let Some(format) = explicit {
-        return format;
+        return if format == "v2rayng" { "base64" } else { format };
     }
     let ua = ua.trim_start().to_ascii_lowercase();
     for (product, format) in [
@@ -43,7 +43,7 @@ pub fn client_format<'a>(explicit: Option<&'a str>, ua: &str) -> &'a str {
         ("sfi", "sing-box"),
         ("sfm", "sing-box"),
         ("sft", "sing-box"),
-        ("v2rayng", "v2rayng"),
+        ("v2rayng", "base64"),
         ("v2rayn", "v2rayn"),
         ("xray", "xray"),
         ("xray-core", "xray"),
@@ -111,8 +111,7 @@ pub fn render(
     let ini = matches!(format, "surge" | "surfboard");
     if !matches!(
         format,
-        "v2rayng"
-            | "v2rayn"
+        "v2rayn"
             | "xray"
             | "sing-box"
             | "clash"
@@ -128,7 +127,7 @@ pub fn render(
         ));
     }
     let capability = match format {
-        "v2rayng" | "v2rayn" => "xray",
+        "v2rayn" => "xray",
         "mihomo" => "clashmeta",
         _ => format,
     };
@@ -231,7 +230,7 @@ pub fn render(
             excluded,
         });
     }
-    if matches!(format, "v2rayng" | "v2rayn") {
+    if format == "v2rayn" {
         let configs = nodes
             .iter()
             .map(|n| {
@@ -341,13 +340,15 @@ mod tests {
             ("Mozilla/5.0", "base64"), ("", "base64"), ("not-surge/1", "base64"),
             ("Clash-Verge/v2", "mihomo"), ("Clash.Meta/v1.18", "clashmeta"),
             ("Clash/1", "clash"), ("Mihomo/1", "mihomo"), ("SFI/1", "sing-box"),
-            ("sing-box/1.12", "sing-box"), ("v2rayNG/1.10", "v2rayng"),
+            ("sing-box/1.12", "sing-box"), ("v2rayNG/1.10", "base64"),
             ("v2rayN/7", "v2rayn"), ("Xray/25", "xray"), ("Stash/3", "stash"),
             ("Surfboard/2", "surfboard"), ("v2rayNext/1", "base64"),
         ] {
             assert_eq!(client_format(None, ua), expected, "{ua}");
         }
         assert_eq!(client_format(Some("base64"), "Surge/1"), "base64");
+        assert_eq!(client_format(Some("v2rayng"), "v2rayNG/2.3.13"), "base64");
+        assert_eq!(client_format(Some("xray"), "v2rayNG/2.3.13"), "xray");
         assert_eq!(client_format(Some("xray"), "Egern/1"), "xray");
         assert_eq!(client_format(Some("invalid"), "Egern/1"), "invalid");
     }

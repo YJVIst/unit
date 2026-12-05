@@ -973,7 +973,6 @@ pub async fn subscription(
     let template = if [
         "sing-box",
         "xray",
-        "v2rayng",
         "v2rayn",
         "clash",
         "clashmeta",

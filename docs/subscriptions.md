@@ -12,8 +12,8 @@
 | `surfboard` | Surfboard 2.27+ | AnyTLS、SS2022 AES128/AES256、HTTP obfs |
 | `egern` | Egern | AnyTLS、SS2022 |
 | `xray` | Xray-core | VMess、VLESS、Trojan 的兼容配置 |
-| `v2rayng` / `v2rayn` | v2rayNG、v2rayN | 每个兼容的 Xray 节点生成一份可独立选择的配置 |
-| `base64` / `general` | 支持对应 URI 的客户端 | 节点 URI 列表；不包含客户端分流策略 |
+| `v2rayn` | v2rayN | 每个兼容的 Xray 节点生成一份可独立选择的配置 |
+| `base64` / `general` / `v2rayng` | v2rayNG（Android）及支持对应 URI 的客户端 | 节点 URI 列表；不包含客户端分流策略 |
 
 协议支持以客户端实际版本为准。官方参考：[Stash](https://stash.wiki/en/proxy-protocols/proxy-types)、[Surge AnyTLS](https://manual.nssurge.com/policies/anytls.html)、[Surge SS](https://manual.nssurge.com/policies/shadowsocks.html)、[Surfboard](https://getsurfboard.com/docs/changelog/)、[Mihomo](https://wiki.metacubex.one/config/proxies/ss/)。
 
@@ -27,7 +27,7 @@
 | Surge、Surfboard | 分别用 DOMAIN-SET 和 RULE-SET 读取 Loyalsoldier 的 Surge 域名表和双栈 IP 表，每天检查更新。 |
 | sing-box | 加载 SagerNet 的 geosite-cn 和 geoip-cn 二进制 SRS，每天检查更新，启用本地规则缓存。 |
 | Egern | 加载 Repcz 的 Egern 原生 ChinaDomain 和 ChinaIP 规则，每天检查更新。 |
-| Xray JSON、v2rayNG、v2rayN | 使用客户端资源目录中的 `geosite.dat` 和 `geoip.dat`。独立运行 Xray 时需安装这两个文件，后续通过客户端资源更新功能或随内核更新。 |
+| Xray JSON、v2rayN | 使用客户端资源目录中的 `geosite.dat` 和 `geoip.dat`。独立运行 Xray 时需安装这两个文件，后续通过客户端资源更新功能或随内核更新。 |
 | 通用 Base64 | 只包含节点 URI，使用导入客户端自己的分流设置。 |
 
 远程列表通过公开 HTTPS 地址下载，首次导入需要能访问规则源。规则地址中不含订阅令牌或 DoH 密钥。
@@ -38,4 +38,4 @@ Clash/Meta/Stash 返回 JSON（YAML 1.2 的子集），客户端可直接作为�
 
 ## v2rayN 与 v2rayNG
 
-使用用户中心的通用订阅地址，面板将按客户端支持范围返回 Xray 配置。
+Android 版 v2rayNG 刷新用户中心的通用订阅链接时会收到 Base64 节点列表，其中 Shadowsocks 2022 节点使用 `ss://` 链接。已有的 `?format=v2rayng` 地址也返回同一列表。桌面 v2rayN 继续接收逐节点的 Xray JSON 配置。

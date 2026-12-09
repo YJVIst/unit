@@ -48,6 +48,7 @@ mod subscriptions;
 mod support;
 mod telegram;
 mod terms;
+mod ticket_images;
 mod two_factor;
 mod user_actions;
 mod v2rayng;
@@ -711,8 +712,9 @@ async fn run() -> Result<()> {
                 .route("/api/tickets", get(operations::tickets))
                 .route(
                     "/api/tickets/{id}",
-                    get(operations::ticket).post(operations::reply),
+                    get(operations::ticket).merge(post(operations::reply).layer(DefaultBodyLimit::max(ticket_images::BODY_LIMIT))),
                 )
+                .route("/api/tickets/{id}/images/{message}", get(ticket_images::get))
                 .route("/api/admin/access-rules", get(operations::rules))
                 .route(
                     "/api/admin/access-rules/{id}",
@@ -809,14 +811,22 @@ async fn run() -> Result<()> {
                 .route("/api/admin/stats", get(api::stats))
                 .route("/api/support/overview", get(support::overview))
                 .route("/api/support/users", get(support::users))
+                .route(
+                    "/api/support/users/search",
+                    post(support::search_users).layer(DefaultBodyLimit::max(16 * 1024)),
+                )
                 .route("/api/support/users/{id}", get(support::user))
                 .route("/api/support/tickets", get(support::tickets))
                 .route(
                     "/api/support/tickets/{id}",
-                    get(support::ticket).post(support::reply),
+                    get(support::ticket).merge(post(support::reply).layer(DefaultBodyLimit::max(ticket_images::BODY_LIMIT))),
                 )
                 .route("/api/admin/communications", get(communications::overview))
                 .route("/api/admin/users", get(api::users).post(api::create_user))
+                .route(
+                    "/api/admin/users/search",
+                    post(api::search_users).layer(DefaultBodyLimit::max(16 * 1024)),
+                )
                 .route("/api/admin/users/{id}/status", post(api::set_status))
                 .route("/api/admin/audit", get(api::audit))
                 .route(

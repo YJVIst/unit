@@ -130,15 +130,15 @@ pub fn singbox(
             o::ss_key(password, &method)
         );
         return Ok(vec![
-            json!({"type":"shadowsocks","tag":n.name,"server":n.address,"server_port":n.port,"method":method,"password":pass,"network":"tcp","detour":aux_tag}),
-            json!({"type":"shadowtls","tag":aux_tag,"server":n.address,"server_port":n.port,"version":3,"password":password,"tls":{"enabled":true,"server_name":o::string(&v,"handshake_server"),"utls":{"enabled":true,"fingerprint":o::string(&v,"fingerprint")}}}),
+            json!({"type":"shadowsocks","tag":n.name,"server":n.address,"server_port":n.connection_port(),"method":method,"password":pass,"network":"tcp","detour":aux_tag}),
+            json!({"type":"shadowtls","tag":aux_tag,"server":n.address,"server_port":n.connection_port(),"version":3,"password":password,"tls":{"enabled":true,"server_name":o::string(&v,"handshake_server"),"utls":{"enabled":true,"fingerprint":o::string(&v,"fingerprint")}}}),
         ]);
     }
     Ok(vec![o::outbound(o::Outbound {
         protocol: &n.protocol,
         options: &v,
         host: &n.address,
-        port: n.port as u16,
+        port: n.connection_port() as u16,
         name: &n.name,
         password,
         username: &o::username(user_id),
@@ -148,7 +148,7 @@ pub fn singbox(
 pub fn clash(s: &App, n: &NodeRow, password: &str, user_id: i64, format: &str) -> Api<Value> {
     let v = node_options::decrypt(s, &n.protocol, &n.protocol_options)?;
     let p = n.protocol.as_str();
-    let mut out = json!({"name":n.name,"type":match p{"socks"=>"socks5","mixed"=>"http","shadowtls"=>"ss",_=>p},"server":n.address,"port":n.port,"udp":!["http","mixed","shadowtls"].contains(&p)});
+    let mut out = json!({"name":n.name,"type":match p{"socks"=>"socks5","mixed"=>"http","shadowtls"=>"ss",_=>p},"server":n.address,"port":n.connection_port(),"udp":!["http","mixed","shadowtls"].contains(&p)});
     if n.cert_mode != "none" {
         out["tls"] = json!(true);
         out["sni"] = json!(n.sni);
@@ -269,7 +269,7 @@ pub fn ini(s: &App, n: &NodeRow, password: &str, user_id: i64) -> Api<String> {
             "{} = trojan, {}, {}, password={password}",
             n.name,
             super::subscriptions::scalar(&n.address)?,
-            n.port
+            n.connection_port()
         )
     } else {
         format!(
@@ -281,7 +281,7 @@ pub fn ini(s: &App, n: &NodeRow, password: &str, user_id: i64) -> Api<String> {
                 "http"
             },
             super::subscriptions::scalar(&n.address)?,
-            n.port,
+            n.connection_port(),
             o::username(user_id)
         )
     };
@@ -310,7 +310,7 @@ pub fn uri(s: &App, n: &NodeRow, password: &str, user_id: i64) -> Api<String> {
     let p = n.protocol.as_str();
     let transport = o::string(&v, "transport");
     if p == "vmess" {
-        let j = json!({"v":"2","ps":n.name,"add":n.address,"port":n.port.to_string(),"id":password,"aid":o::number(&v,"alter_id").to_string(),"scy":o::string(&v,"security"),"net":if transport=="http"{"h2"}else{&transport},"type":"none","host":o::string(&v,"transport_host"),"path":if transport=="grpc"{o::string(&v,"service_name")}else{o::string(&v,"transport_path")},"tls":if n.cert_mode=="none"{""}else{"tls"},"sni":n.sni,"allowInsecure":n.insecure,"alpn":o::string(&v,"alpn")});
+        let j = json!({"v":"2","ps":n.name,"add":n.address,"port":n.connection_port().to_string(),"id":password,"aid":o::number(&v,"alter_id").to_string(),"scy":o::string(&v,"security"),"net":if transport=="http"{"h2"}else{&transport},"type":"none","host":o::string(&v,"transport_host"),"path":if transport=="grpc"{o::string(&v,"service_name")}else{o::string(&v,"transport_path")},"tls":if n.cert_mode=="none"{""}else{"tls"},"sni":n.sni,"allowInsecure":n.insecure,"alpn":o::string(&v,"alpn")});
         return Ok(format!("vmess://{}", STANDARD.encode(j.to_string())));
     }
     let scheme = match p {
@@ -336,7 +336,7 @@ pub fn uri(s: &App, n: &NodeRow, password: &str, user_id: i64) -> Api<String> {
     } else {
         n.address.clone()
     };
-    let mut uri = url::Url::parse(&format!("{scheme}://{host}:{}/", n.port))
+    let mut uri = url::Url::parse(&format!("{scheme}://{host}:{}/", n.connection_port()))
         .map_err(|_| bad("节点地址无效"))?;
     let user = if ["socks", "http", "mixed", "naive"].contains(&p) {
         o::username(user_id)
@@ -453,9 +453,9 @@ pub fn xray(s: &App, n: &NodeRow, password: &str) -> Api<Value> {
         account["security"] = o::value(&v, "security");
     }
     let settings = if n.protocol == "trojan" {
-        json!({"servers":[{"address":n.address,"port":n.port,"password":password}]})
+        json!({"servers":[{"address":n.address,"port":n.connection_port(),"password":password}]})
     } else {
-        json!({"vnext":[{"address":n.address,"port":n.port,"users":[account]}]})
+        json!({"vnext":[{"address":n.address,"port":n.connection_port(),"users":[account]}]})
     };
     Ok(
         json!({"tag":n.name,"protocol":n.protocol,"settings":settings,"streamSettings":astriva_protocol::xray::stream(&v,&n.cert_mode,tls)}),

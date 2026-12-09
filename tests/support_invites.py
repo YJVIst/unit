@@ -78,6 +78,45 @@ try:
  sql(f"UPDATE grants SET one_time=true,expires_at='9999-12-31 00:00:00+00' WHERE user_id={target_id}")
  one=staff.call('/support/users/'+str(target_id))['user']['grant'];assert one['one_time'] and one['expires_at'] is None
  passed('read-only plan traffic/order summaries expose explicit fields and preserve one-time package semantics')
+ # Match only the current subscription digest. Rotation uses the real administrative API.
+ alias='https://support-links.example.test'
+ sql(f"INSERT INTO site_domains(origin,enabled,dns_ok,https_ok) VALUES('{alias}',true,true,true)")
+ def seed_subscription(uid):
+  token=uuid.uuid4().hex+uuid.uuid4().hex
+  digest=hashlib.sha256(token.encode()).hexdigest()
+  sql(f"INSERT INTO proxy_credentials(user_id,token,password,token_hash) VALUES({uid},'fixture','fixture',decode('{digest}','hex'))")
+  return origin+'/subscribe/'+token
+ oldurl=seed_subscription(target_id)
+ staffurl=seed_subscription(staff_id)
+ def lookup(client,scope,query,filters='',status=200):
+  return client.call('/'+scope+'/users/search'+filters,'POST',{'q':query},status)
+ for client,scope in [(admin,'admin'),(staff,'support')]:
+  for link in [oldurl,oldurl.replace(origin,alias)+'?format=v2rayng',oldurl+'?format=clash']:
+   result=lookup(client,scope,link)
+   assert result['total']==1 and [u['id'] for u in result['items']]==[target_id]
+   assert oldurl.rsplit('/',1)[1] not in json.dumps(result)
+  lookup(client,scope,oldurl.replace(origin,'https://elsewhere.invalid'),status=400)
+  lookup(client,scope,oldurl[:-1],status=400)
+  csrf=client.csrf;client.csrf='';lookup(client,scope,oldurl,status=403);client.csrf=csrf
+  lookup(anon,scope,oldurl,status=401);lookup(customer,scope,oldurl,status=403)
+ assert lookup(staff,'support',staffurl)['total']==0 and lookup(admin,'admin',staffurl)['total']==1
+ lookup(staff,'admin',oldurl,status=403)
+ assert lookup(admin,'admin',oldurl,'?status=disabled')['total']==0
+ sql(f"UPDATE users SET enabled=false WHERE id={target_id}")
+ assert lookup(admin,'admin',oldurl,'?status=disabled')['items'][0]['id']==target_id
+ sql(f"UPDATE users SET enabled=true WHERE id={target_id}")
+ sql(f"UPDATE site_domains SET enabled=false WHERE origin='{alias}'")
+ lookup(staff,'support',oldurl.replace(origin,alias),status=400)
+ assert lookup(admin,'admin',oldurl,'?plan_id='+str(plan_id))['total']==1
+ assert lookup(admin,'admin',oldurl,'?plan_id=0')['total']==0
+ assert lookup(staff,'support','customer@example.test')['total']==1
+ version=admin.call(f'/admin/users/{target_id}')['edit_version']
+ current_url=admin.call(f'/admin/users/{target_id}/rotate','POST',{'version':version})['url']
+ for client,scope in [(admin,'admin'),(staff,'support')]:
+  assert lookup(client,scope,oldurl)['total']==0 and lookup(client,scope,current_url)['total']==1
+ assert all(url.rsplit('/',1)[1] not in (root/'server.log').read_text() for url in [oldurl,current_url,staffurl])
+ passed('POST-only subscription link lookup, canonical and bound origins, exact generation, filters, CSRF and support role boundaries')
+
  # Invitation one-time race, reusable race, switching back, generation quota and rollback.
  owner.call('/invitations','POST',{'count':1});code=owner.call('/invitations')['codes'][0]['code'];savecfg(invite_required=True)
  sql('DELETE FROM rate_limits')
@@ -148,6 +187,7 @@ try:
   fixture={'origin':origin,'password':pw,'admin':email,'support':'support@example.test','user':'customer@example.test','support_id':staff_id,'user_id':target_id,'root':str(root)}
   fp=root/'browser.private.json';fp.write_text(json.dumps(fixture));fp.chmod(0o600)
   subprocess.run(['node',str(pathlib.Path(__file__).with_name('support-invites-browser.mjs')),str(fp)],env=env,check=True)
+  subprocess.run(['node',str(pathlib.Path(__file__).with_name('ticket-images-browser.mjs')),str(fp)],env=env,check=True)
   fp.unlink();passed('desktop/mobile support workspace, role/invite controls and private chunk loading')
  admin.call('/admin/users/'+str(staff_id),'PUT',edit(staff_id,role='user'));staff.call('/support/overview',status=401);staff.login('support@example.test');staff.call('/support/overview',status=403)
  admin.call('/admin/users/'+str(admin_id),'PUT',edit(admin_id,role='support'),400)

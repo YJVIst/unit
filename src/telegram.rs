@@ -450,7 +450,7 @@ pub async fn subscription_alert(tx: &mut Tx<'_>, id: i64) -> Api<()> {
 }
 
 pub async fn ticket_message(tx: &mut Tx<'_>, mid: i64) -> Api<()> {
-    let r=sqlx::query("SELECT m.body,m.user_id AS author,t.id,t.subject,t.user_id,u.email FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id JOIN users u ON u.id=t.user_id WHERE m.id=$1").bind(mid).fetch_one(&mut **tx).await?;
+    let r=sqlx::query("SELECT CASE WHEN m.body='' THEN '[图片]' ELSE m.body END AS body,m.user_id AS author,t.id,t.subject,t.user_id,u.email FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id JOIN users u ON u.id=t.user_id WHERE m.id=$1").bind(mid).fetch_one(&mut **tx).await?;
     let id: i64 = r.get("id");
     let owner: i64 = r.get("user_id");
     let author: i64 = r.get("author");

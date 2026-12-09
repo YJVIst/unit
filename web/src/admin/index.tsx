@@ -39,7 +39,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { bytes as formatTraffic } from "../network";
+import { bytes as formatTraffic, useUserSearch } from "../network";
 import { usePageSize } from "../pagination";
 import { Communications } from "./communications";
 import { MaintenancePage } from "./maintenance";
@@ -589,9 +589,10 @@ function UsersPage({ notify }: { notify: (s: string) => void }) {
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
-  const { data, error, loading, refresh } = useRemote<Page<User>>(
-    `/admin/users?q=${encodeURIComponent(search)}&status=${status}&page=${page}&page_size=${size}`,
+  const { data, error, refresh } = useUserSearch<Page<User>>(
+    "admin", search, `?status=${status}&page=${page}&page_size=${size}`,
   );
+  const loading = !data && !error;
   return (
     <>
       <PageHeading title="用户管理">
@@ -606,7 +607,10 @@ function UsersPage({ notify }: { notify: (s: string) => void }) {
             <Search size={18} />
             <input
               aria-label="搜索用户"
-              placeholder="搜索昵称或邮箱…"
+              placeholder="搜索昵称、邮箱或订阅链接"
+              maxLength={2048}
+              autoComplete="off"
+              spellCheck={false}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />

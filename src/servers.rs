@@ -342,7 +342,7 @@ pub async fn save_inventory(
                     .await?;
             addresses.push(previous);
             addresses.retain(|v| v.parse::<std::net::IpAddr>().is_ok());
-            sqlx::query("UPDATE nodes SET address=$2,updated_at=now() WHERE server_id=$1 AND NOT deleted AND address=ANY($3)").bind(id).bind(&b.public_ip).bind(addresses).execute(&mut **tx).await?;
+            sqlx::query("UPDATE nodes SET address=$2,updated_at=now() WHERE server_id=$1 AND NOT deleted AND relay_port IS NULL AND address=ANY($3)").bind(id).bind(&b.public_ip).bind(addresses).execute(&mut **tx).await?;
             sqlx::query("UPDATE servers SET host=$2,previous_addresses='{}' WHERE id=$1")
                 .bind(id)
                 .bind(&b.public_ip)

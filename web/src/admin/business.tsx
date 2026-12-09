@@ -12,6 +12,7 @@ import {
   stamp,
   Toggle,
   useData,
+  useUserSearch,
 } from "../network";
 import { PageSize, usePageSize } from "../pagination";
 import { fromLocalTime, localTime } from "../time";
@@ -479,8 +480,10 @@ export function MembersPage() {
     [error, err] = useState(""),
     [busy, b] = useState(false);
   const api = useContext(Context),
-    data = useData<Row>(
-      `/admin/users?page=${page}&page_size=${size}&q=${encodeURIComponent(q)}&status=${status}${planFilter ? `&plan_id=${planFilter}` : ""}`,
+    data = useUserSearch<Row>(
+      "admin",
+      q,
+      `?page=${page}&page_size=${size}&status=${status}${planFilter ? `&plan_id=${planFilter}` : ""}`,
       true,
     );
   return (
@@ -496,7 +499,10 @@ export function MembersPage() {
         <div className="business-toolbar">
           <Field label="搜索用户">
             <input
-              placeholder="用户名或邮箱"
+              placeholder="用户名、邮箱或订阅链接"
+              maxLength={2048}
+              autoComplete="off"
+              spellCheck={false}
               value={q}
               onChange={(e) => {
                 setQ(e.target.value);

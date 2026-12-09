@@ -362,6 +362,7 @@ pub struct Ticket {
     #[serde(default)]
     subject: String,
     body: String,
+    image: Option<String>,
     #[serde(default)]
     close: bool,
 }
@@ -384,7 +385,7 @@ pub async fn ticket(
             .fetch_optional(&s.db)
             .await?
             .ok_or_else(|| bad("工单不存在"))?;
-    let mut messages:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(m)||jsonb_build_object('name',u.name,'role',u.role) FROM ticket_messages m JOIN users u ON u.id=m.user_id WHERE ticket_id=$1 AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT 101").bind(id).bind(q.before).fetch_all(&s.db).await?;
+    let mut messages:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(m)||jsonb_build_object('name',u.name,'role',u.role,'has_image',EXISTS(SELECT 1 FROM ticket_images i WHERE i.message_id=m.id)) FROM ticket_messages m JOIN users u ON u.id=m.user_id WHERE ticket_id=$1 AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT 101").bind(id).bind(q.before).fetch_all(&s.db).await?;
     let has_earlier = messages.len() > 100;
     messages.truncate(100);
     messages.reverse();
@@ -402,13 +403,18 @@ pub async fn reply(
     State(s): State<App>,
     h: HeaderMap,
     Path(id): Path<i64>,
-    Json(b): Json<Ticket>,
+    request: axum::extract::Request,
 ) -> Api<Json<Value>> {
     let a = auth::require(&s, &h, true).await?;
     auth::rate(&s, "ticket", &a.user.id.to_string(), 3600, 60).await?;
+    let b: Ticket = crate::ticket_images::input(request, &s).await?;
+    let has_content = !b.body.trim().is_empty() || b.image.is_some();
+    if b.image.is_some() {
+        crate::ticket_images::check_rate(&s, a.user.id, &a.user.role).await?;
+    }
     if !(0..=2).contains(&b.priority)
         || b.body.len() > 8000
-        || (!b.close && b.body.trim().is_empty())
+        || (!b.close && !has_content)
         || b.subject.chars().count() > 120
     {
         return Err(bad("请填写有效的工单内容（最多 8000 字节）"));
@@ -421,7 +427,7 @@ pub async fn reply(
                 "管理员不能新建工单".into(),
             ));
         }
-        if b.close || b.body.trim().is_empty() || b.subject.trim().is_empty() {
+        if b.close || b.subject.trim().is_empty() {
             return Err(bad("请填写工单主题"));
         }
         sqlx::query_scalar(
@@ -447,15 +453,16 @@ pub async fn reply(
         }
         id
     };
-    if !b.body.trim().is_empty() {
+    if has_content {
         let message_id: i64 = sqlx::query_scalar(
             "INSERT INTO ticket_messages(ticket_id,user_id,body) VALUES($1,$2,$3) RETURNING id",
         )
         .bind(id)
         .bind(a.user.id)
-        .bind(&b.body)
+        .bind(if b.body.trim().is_empty() { "" } else { &b.body })
         .fetch_one(&mut *tx)
         .await?;
+        crate::ticket_images::store(&mut tx, id, message_id, b.image).await?;
         crate::telegram::ticket_message(&mut tx, message_id).await?;
         if a.user.role == "admin" {
             crate::mail::ticket_reply(&s, &mut tx, message_id).await?;
@@ -594,15 +601,21 @@ pub async fn delete_rule(
 // Acquire the same ticket row lock as replies; recheck after locking so a
 // concurrent user reply cannot be silently closed. Multiple workers skip locks.
 pub async fn close_unanswered(s: &App) -> Api<()> {
-    let mut tx = s.db.begin().await?;
-    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM tickets WHERE status='answered' AND updated_at<=now()-interval '3 days' ORDER BY updated_at,id LIMIT 100 FOR UPDATE SKIP LOCKED").fetch_all(&mut *tx).await?;
-    for id in ids {
-        let changed=sqlx::query("UPDATE tickets SET status='closed',updated_at=now() WHERE id=$1 AND status='answered' AND updated_at<=now()-interval '3 days'").bind(id).execute(&mut *tx).await?.rows_affected();
-        if changed > 0 {
-            auth::event(&mut tx, None, "ticket.auto_close", Some(id), "").await?;
-        }
-    }
-    tx.commit().await?;
+    sqlx::query(
+        "WITH due AS (
+            SELECT t.id FROM tickets t
+            WHERE t.status='answered' AND t.updated_at <= now() - interval '72 hours'
+              AND NOT EXISTS (SELECT 1 FROM withdrawals w WHERE w.ticket_id=t.id AND w.status='pending')
+            ORDER BY t.updated_at,t.id LIMIT 100 FOR UPDATE OF t SKIP LOCKED
+         ), closed AS (
+            UPDATE tickets t SET status='closed',updated_at=now()
+            FROM due WHERE t.id=due.id RETURNING t.id
+         )
+         INSERT INTO audit_events(action,target_id,ip)
+         SELECT 'ticket.auto_close',id,'' FROM closed",
+    )
+    .execute(&s.db)
+    .await?;
     Ok(())
 }
 

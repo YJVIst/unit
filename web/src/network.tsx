@@ -24,7 +24,7 @@ export function NetworkProvider({
 }) {
   return <Context.Provider value={request}>{children}</Context.Provider>;
 }
-export function useData<T>(path: string, poll = false) {
+export function useData<T>(path: string, poll = false, search?: string) {
   const request = useContext(Context),
     [data, set] = useState<T | null>(null),
     [error, err] = useState(""),
@@ -32,10 +32,17 @@ export function useData<T>(path: string, poll = false) {
   useEffect(() => {
     let alive = true;
     let running = false;
+    if (search !== undefined) {
+      set(null);
+      err("");
+    }
     const load = () => {
       if (running) return;
       running = true;
-      return request<T>(path)
+      const response = search === undefined
+        ? request<T>(path)
+        : request<T>(path, "POST", { q: search });
+      return response
         .then((d) => {
           if (alive) {
             set(d);
@@ -55,8 +62,18 @@ export function useData<T>(path: string, poll = false) {
       alive = false;
       clearInterval(timer);
     };
-  }, [path, request, tick, poll]);
+  }, [path, request, tick, poll, search]);
   return { data, error, refresh: () => bump((v) => v + 1) };
+}
+export function useUserSearch<T>(
+  scope: "admin" | "support",
+  query: string,
+  filters = "",
+  poll = false,
+) {
+  const keyword = query.trim();
+  const path = "/" + scope + "/users" + (keyword ? "/search" : "") + filters;
+  return useData<T>(path, poll, keyword || undefined);
 }
 export function Message({
   text,

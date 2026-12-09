@@ -98,8 +98,12 @@ try:
  for tid in [expired,fresh,open_ticket]:a.call('/tickets/'+str(tid),'POST',{'body':'管理员回复'})
  u.call('/tickets/'+str(open_ticket),'POST',{'body':'用户继续提问'});u.call('/tickets/'+str(closed),'POST',{'body':'','close':True})
  sql(f"UPDATE tickets SET updated_at=now()-interval '73 hours' WHERE id IN({expired},{open_ticket},{closed}); UPDATE tickets SET updated_at=now()-interval '71 hours' WHERE id={fresh}")
+ withdrawal=ticket('提现申请仍待审核')
+ a.call('/tickets/'+str(withdrawal),'POST',{'body':'管理员已收到申请'})
+ sql(f"INSERT INTO withdrawals(user_id,ticket_id,amount_cents,method,destination,chain,idempotency) VALUES({uid},{withdrawal},100,'alipay','fixture','',gen_random_uuid()); UPDATE tickets SET updated_at=now()-interval '73 hours' WHERE id={withdrawal}")
  restart();wait(lambda:sql(f'SELECT status FROM tickets WHERE id={expired}')=='closed')
  assert sql(f'SELECT status FROM tickets WHERE id={fresh}')=='answered' and sql(f'SELECT status FROM tickets WHERE id={open_ticket}')=='open'
+ assert sql(f'SELECT status FROM tickets WHERE id={withdrawal}')=='answered'
  restart();assert sql(f"SELECT count(*) FROM audit_events WHERE action='ticket.auto_close' AND target_id={expired}")=='1'
  passed('answered tickets close at 72 hours; recent administrator answers and user replies stay open; repeated workers are idempotent')
  sql(f"UPDATE grants SET expires_at=now()+interval '12 hours' WHERE id={gid}; UPDATE users SET balance_cents=0 WHERE id={uid}; DELETE FROM rate_limits")

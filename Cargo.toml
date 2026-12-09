@@ -1,6 +1,6 @@
 [package]
 name = "astriva"
-version = "0.24.13"
+version = "0.24.14"
 edition = "2024"
 license = "MIT"
 
@@ -16,6 +16,7 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 md-5 = "0.10"
 regex = "1"
 png = "0.18.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 base64 = "0.22"
 totp-rs = { version = "6.0", features = ["qr"] }
 maxminddb = "0.26"

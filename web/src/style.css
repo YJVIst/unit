@@ -1617,6 +1617,37 @@ dialog h2 {
   margin: 8px 0 0;
   line-height: 1.7;
 }
+.ticket-editor-tools,
+.ticket-emoji,
+.ticket-image-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ticket-emoji button {
+  min-width: 40px;
+  min-height: 40px;
+  font-size: 20px;
+}
+.ticket-image-draft img,
+.ticket-message-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.ticket-image-draft img {
+  max-height: 120px;
+}
+.ticket-message-image {
+  display: block;
+  margin-top: 6px;
+}
+.ticket-message-image img {
+  max-height: 180px;
+}
 .ticket-closed {
   padding: 12px;
   text-align: center;

@@ -9,6 +9,7 @@ import {
   bytes,
   stamp,
   useData,
+  useUserSearch,
 } from "../network";
 import { TicketsPage, money } from "../operations";
 import { usePageSize } from "../pagination";
@@ -135,8 +136,8 @@ function UsersPage() {
     [page, setPage] = useState(1),
     [id, setId] = useState<number | null>(null);
   const [size, setSize] = usePageSize("support-users");
-  const data = useData<Row>(
-    `/support/users?q=${encodeURIComponent(search)}&page=${page}&page_size=${size}`,
+  const data = useUserSearch<Row>(
+    "support", search, `?page=${page}&page_size=${size}`,
   );
   return (
     <>
@@ -152,9 +153,11 @@ function UsersPage() {
           }}
         >
           <input
-            aria-label="搜索用户名或邮箱"
-            placeholder="用户名或邮箱"
-            maxLength={254}
+            aria-label="搜索用户名、邮箱或订阅链接"
+            placeholder="用户名、邮箱或订阅链接"
+            maxLength={2048}
+            autoComplete="off"
+            spellCheck={false}
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />

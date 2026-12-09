@@ -190,7 +190,7 @@ pub fn render(
             } else if n.protocol == "shadowsocks" {
                 body.push_str(&format!(
                     "{tag} = ss, {host}, {}, encrypt-method={}, password={}, udp-relay=false",
-                    n.port,
+                    n.connection_port(),
                     scalar(&n.ss_method)?,
                     scalar(&ss_password(s, n, password)?)?
                 ));
@@ -200,7 +200,7 @@ pub fn render(
             } else {
                 body.push_str(&format!(
                     "{tag} = anytls, {host}, {}, password={}, sni={}, skip-cert-verify={}",
-                    n.port,
+                    n.connection_port(),
                     scalar(password)?,
                     scalar(&n.sni)?,
                     n.insecure
@@ -287,14 +287,14 @@ pub fn render(
             let p = if astriva_protocol::nodes::supported(&n.protocol) {
                 crate::node_subscriptions::clash(s, n, password, user_id, format)?
             } else if n.protocol == "shadowsocks" {
-                let mut p = json!({"name":tag,"type":"ss","server":n.address,"port":n.port,"cipher":n.ss_method,"password":ss_password(s,n,password)?,"udp":false});
+                let mut p = json!({"name":tag,"type":"ss","server":n.address,"port":n.connection_port(),"cipher":n.ss_method,"password":ss_password(s,n,password)?,"udp":false});
                 if n.ss_obfs == "http" {
                     p["plugin"] = json!("obfs");
                     p["plugin-opts"] = json!({"mode":"http","host":n.ss_host});
                 }
                 p
             } else {
-                let mut p = json!({"name":tag,"type":"anytls","server":n.address,"port":n.port,"password":password,"sni":n.sni,"skip-cert-verify":n.insecure,"udp":true});
+                let mut p = json!({"name":tag,"type":"anytls","server":n.address,"port":n.connection_port(),"password":password,"sni":n.sni,"skip-cert-verify":n.insecure,"udp":true});
                 if n.cert_mode == "self_signed" && !n.insecure {
                     p[if format == "stash" {
                         "server-cert-fingerprint"
@@ -376,7 +376,7 @@ pub(crate) fn sing_node(s: &App, n: &NodeRow, password: &str, user_id: i64, tag:
     }
     let outbound = match n.protocol.as_str() {
         "shadowsocks" => {
-            let mut out = json!({"type":"shadowsocks","tag":tag,"server":n.address,"server_port":n.port,"method":n.ss_method,"password":ss_password(s,n,password)?,"network":"tcp"});
+            let mut out = json!({"type":"shadowsocks","tag":tag,"server":n.address,"server_port":n.connection_port(),"method":n.ss_method,"password":ss_password(s,n,password)?,"network":"tcp"});
             if n.ss_obfs == "http" {
                 out["plugin"] = json!("obfs-local");
                 out["plugin_opts"] = json!(format!("obfs=http;obfs-host={}", n.ss_host));
@@ -388,7 +388,7 @@ pub(crate) fn sing_node(s: &App, n: &NodeRow, password: &str, user_id: i64, tag:
             if n.cert_mode == "self_signed" && !n.insecure {
                 tls["certificate"] = json!(n.certificate.lines().collect::<Vec<_>>());
             }
-            json!({"type":"anytls","tag":tag,"server":n.address,"server_port":n.port,"password":password,"tls":tls})
+            json!({"type":"anytls","tag":tag,"server":n.address,"server_port":n.connection_port(),"password":password,"tls":tls})
         }
         _ => return Err(bad("不支持的节点协议")),
     };

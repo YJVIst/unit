@@ -158,7 +158,7 @@ pub async fn ticket_reply(
     if security::load(s).await?.smtp_host.is_empty() {
         return Ok(());
     }
-    let row = sqlx::query("SELECT u.email,u.name,t.id,t.subject,m.body FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id JOIN users u ON u.id=t.user_id JOIN users author ON author.id=m.user_id WHERE m.id=$1 AND u.enabled AND author.role IN ('admin','support') AND m.user_id<>t.user_id").bind(message_id).fetch_optional(&mut **tx).await?;
+    let row = sqlx::query("SELECT u.email,u.name,t.id,t.subject,CASE WHEN m.body='' THEN '[图片]' ELSE m.body END AS body FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id JOIN users u ON u.id=t.user_id JOIN users author ON author.id=m.user_id WHERE m.id=$1 AND u.enabled AND author.role IN ('admin','support') AND m.user_id<>t.user_id").bind(message_id).fetch_optional(&mut **tx).await?;
     let Some(row) = row else { return Ok(()) };
     let template = sqlx::query(
         "SELECT subject,body FROM mail_templates WHERE kind='ticket_reply' AND enabled",

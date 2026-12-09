@@ -21,14 +21,14 @@ pub fn supported(n: &NodeRow) -> bool {
 
 fn node(s: &App, n: &NodeRow, password: &str) -> Api<Value> {
     if n.protocol == "anytls" {
-        let mut value = json!({"name":n.name,"server":n.address,"port":n.port,"password":password,
+        let mut value = json!({"name":n.name,"server":n.address,"port":n.connection_port(),"password":password,
             "sni":n.sni,"skip_tls_verify":n.insecure,"udp_relay":true});
         if n.cert_mode == "self_signed" && !n.insecure {
             value["fingerprint_sha256"] = json!(n.cert_sha256);
         }
         return Ok(json!({"anytls":value}));
     }
-    let mut value = json!({"name":n.name,"server":n.address,"port":n.port,"method":n.ss_method,"password":ss_password(s,n,password)?,"udp_relay":false});
+    let mut value = json!({"name":n.name,"server":n.address,"port":n.connection_port(),"method":n.ss_method,"password":ss_password(s,n,password)?,"udp_relay":false});
     if n.ss_obfs == "http" {
         value["obfs"] = json!("http");
         value["obfs_host"] = json!(if n.ss_host.is_empty() { &n.address } else { &n.ss_host });

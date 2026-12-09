@@ -56,6 +56,20 @@ try:
   assert raw.startswith('#!MANAGED-CONFIG '+url+'?format='+fmt) and '[Proxy Group]' in raw and 'FALLBACK = fallback,' in raw
   assert 'external-controller' not in raw and 'allow-wifi-access = false' in raw
  passed('six client templates preserve per-user credentials and self-signed certificate pins; managed URLs remain valid')
+ # Forwarding changes only the client endpoint. Older API clients may omit both relay fields.
+ relay_node=node(servers[0],plans[0],'AnyTLS 01 · ACME')
+ edit_path='/admin/nodes/'+str(nodes[0])
+ admin.call(edit_path,'PUT',{**relay_node,'relay_enabled':True,'relay_port':443})
+ admin.call(edit_path,'PUT',relay_node)
+ assert next(x for x in admin.call('/admin/nodes')[0]['items'] if x['id']==nodes[0])['relay_port']==443
+ assert next(x for x in sub(url+'?format=sing-box')['outbounds'] if x.get('tag')==relay_node['name'])['server_port']==443
+ assert admin.call('/agent/config',headers=agents[0])[0]['nodes'][0]['port']==relay_node['port']
+ for fields in ({'relay_enabled':True},{'relay_enabled':True,'relay_port':0},{'relay_enabled':False,'relay_port':443}):
+  admin.call(edit_path,'PUT',{**relay_node,**fields},400)
+ admin.call('/admin/nodes','POST',{**relay_node,'name':'Listener collision','relay_enabled':True,'relay_port':14443},400)
+ admin.call(edit_path,'PUT',{**relay_node,'relay_enabled':False})
+ assert next(x for x in sub(url+'?format=sing-box')['outbounds'] if x.get('tag')==relay_node['name'])['server_port']==relay_node['port']
+ passed('direct and forwarded endpoints, legacy edits, origin listener collision and relay validation')
  # Internal groups may move, but a node label must never be renamed to hide a collision.
  sql(f"UPDATE nodes SET name='AUTO' WHERE id={nodes[1]}")
  dynamic=sub(url+'?format=sing-box');assert dynamic['outbounds'][0]['default']=='AUTO_'

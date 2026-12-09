@@ -34,6 +34,7 @@ import {
   bytes,
   stamp,
   useData,
+  useUserSearch,
 } from "../network";
 function Confirm({
   title,
@@ -147,6 +148,7 @@ type Node = {
   server_running: boolean;
   address: string;
   port: number;
+  relay_port: number | null;
   sni: string;
   insecure: boolean;
   padding: string[];
@@ -685,6 +687,7 @@ function NodeForm({
             server_id: 0,
             address: "",
             port: 443,
+            relay_port: null as number | null,
             sni: "",
             insecure: false,
             padding: [] as string[],
@@ -827,6 +830,8 @@ function NodeForm({
                     server_id,
                     address,
                     port,
+                    relay_enabled: form.relay_port != null,
+                    relay_port: form.relay_port,
                     sni: sni || cert_domain,
                     insecure,
                     padding: padding
@@ -1090,6 +1095,12 @@ function NodeForm({
                 </select>
               </Field>
             </div>
+            <Toggle
+              label="中转模式"
+              hint="请在中转服务器上将入口流量转发到节点服务端口。"
+              on={form.relay_port != null}
+              set={(on) => update({ relay_port: on ? form.port : null })}
+            />
             <div className="form-columns">
               <Field
                 label="连接地址"
@@ -1103,9 +1114,11 @@ function NodeForm({
                 />
               </Field>
               <Field
-                label="连接端口"
+                label={form.relay_port != null ? "中转连接端口" : "连接端口"}
                 hint={
-                  copy
+                  form.relay_port != null
+                    ? "订阅和客户端使用的中转入口端口。"
+                    : copy
                     ? "同一服务器须使用未占用端口，也可选择另一台服务器。"
                     : "同时作为服务器上的节点监听端口。"
                 }
@@ -1115,10 +1128,20 @@ function NodeForm({
                   min={1}
                   max={65535}
                   required
-                  value={form.port}
-                  onChange={(e) => update({ port: +e.target.value })}
+                  value={(form.relay_port ?? form.port) || ""}
+                  onChange={(e) => update(form.relay_port != null
+                    ? { relay_port: +e.target.value }
+                    : { port: +e.target.value })}
                 />
               </Field>
+              {form.relay_port != null && (
+                <Field label="节点服务端口" hint="节点内核在所属服务器上实际监听的端口。">
+                  <input type="number" min={1} max={65535} required
+                    value={form.port || ""}
+                    onChange={(e) => update({ port: +e.target.value })}
+                  />
+                </Field>
+              )}
             </div>
             {newProtocols.some((p) => p.id === form.protocol) && (
               <>
@@ -1554,7 +1577,8 @@ export function NodesPage() {
                     </small>
                   </td>
                   <td className="mono">
-                    {n.address}:{n.port}
+                    {n.address}:{n.relay_port ?? n.port}
+                    {n.relay_port != null && <small>节点监听 {n.port}</small>}
                   </td>
                   <td>
                     {n.protocol === "shadowsocks" ? (
@@ -2040,8 +2064,9 @@ export function PlansPage() {
 function GrantForm({ close, done }: { close: () => void; done: () => void }) {
   const api = useContext(Context),
     [q, setQ] = useState(""),
-    users = useData<{ items: { id: number; name: string; email: string }[] }>(
-      "/admin/users?q=" + encodeURIComponent(q),
+    users = useUserSearch<{ items: { id: number; name: string; email: string }[] }>(
+      "admin",
+      q,
     ),
     plans = useData<{ items: Plan[] }>("/admin/plans"),
     [user, setUser] = useState(0),
@@ -2077,8 +2102,14 @@ function GrantForm({ close, done }: { close: () => void; done: () => void }) {
         <Field label="搜索用户">
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="昵称或邮箱"
+            onChange={(e) => {
+              setQ(e.target.value);
+              setUser(0);
+            }}
+            maxLength={2048}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="昵称、邮箱或订阅链接"
           />
         </Field>
         <Field label="选择用户">

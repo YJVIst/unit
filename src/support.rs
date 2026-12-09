@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 
-const CUSTOMER_TICKET: &str = "u.role='user' AND u.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM withdrawals w WHERE w.ticket_id=t.id)";
+pub(crate) const CUSTOMER_TICKET: &str = "u.role='user' AND u.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM withdrawals w WHERE w.ticket_id=t.id)";
 #[derive(Deserialize, Default)]
 pub struct Page {
     page: Option<i64>,
@@ -31,19 +31,34 @@ pub async fn overview(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     let counts:Value=sqlx::query_scalar(&format!("SELECT jsonb_build_object('pending',count(*) FILTER(WHERE t.status='open'),'answered',count(*) FILTER(WHERE t.status='answered'),'closed',count(*) FILTER(WHERE t.status='closed')) FROM tickets t JOIN users u ON u.id=t.user_id WHERE {CUSTOMER_TICKET}")).fetch_one(&s.db).await?;
     Ok(Json(counts))
 }
+pub async fn search_users(
+    State(s): State<App>,
+    h: HeaderMap,
+    Query(mut q): Query<Page>,
+    Json(search): Json<crate::api::UserSearch>,
+) -> Api<Json<Value>> {
+    auth::support(&s, &h, true).await?;
+    let (keyword, token_hash) = search.filters(&s).await?;
+    q.q = Some(keyword);
+    list_users(&s, q, token_hash).await
+}
 pub async fn users(State(s): State<App>, h: HeaderMap, Query(q): Query<Page>) -> Api<Json<Value>> {
     auth::support(&s, &h, false).await?;
+    list_users(&s, q, None).await
+}
+async fn list_users(s: &App, q: Page, token_hash: Option<Vec<u8>>) -> Api<Json<Value>> {
     let keyword = q.q.as_deref().unwrap_or("").trim();
     if keyword.len() > 254 {
         return Err(bad("搜索内容过长"));
     }
-    let filter = "u.role='user' AND u.deleted_at IS NULL AND ($1='' OR strpos(lower(u.email),lower($1))>0 OR strpos(lower(u.name),lower($1))>0)";
+    let filter = "u.role='user' AND u.deleted_at IS NULL AND ($2::bytea IS NULL OR u.id=(SELECT user_id FROM proxy_credentials WHERE token_hash=$2)) AND ($1='' OR strpos(lower(u.email),lower($1))>0 OR strpos(lower(u.name),lower($1))>0)";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM users u WHERE {filter}"))
         .bind(keyword)
+        .bind(token_hash.as_deref())
         .fetch_one(&s.db)
         .await?;
     let (page, size) = paging(&q, total)?;
-    let items:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',u.id,'email',u.email,'name',u.name,'enabled',u.enabled,'subscription_frozen',u.subscription_frozen,'created_at',u.created_at) FROM users u WHERE {filter} ORDER BY u.id DESC LIMIT $2 OFFSET $3")).bind(keyword).bind(size).bind((page-1)*size).fetch_all(&s.db).await?;
+    let items:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',u.id,'email',u.email,'name',u.name,'enabled',u.enabled,'subscription_frozen',u.subscription_frozen,'created_at',u.created_at) FROM users u WHERE {filter} ORDER BY u.id DESC LIMIT $3 OFFSET $4")).bind(keyword).bind(token_hash).bind(size).bind((page-1)*size).fetch_all(&s.db).await?;
     Ok(Json(
         json!({"items":items,"total":total,"page":page,"page_size":size}),
     ))
@@ -87,7 +102,7 @@ pub async fn ticket(
 ) -> Api<Json<Value>> {
     let a = auth::support(&s, &h, false).await?;
     let row:Value=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',t.id,'user_id',t.user_id,'subject',t.subject,'status',t.status,'priority',t.priority,'created_at',t.created_at,'updated_at',t.updated_at) FROM tickets t JOIN users u ON u.id=t.user_id WHERE t.id=$1 AND {CUSTOMER_TICKET}")).bind(id).fetch_optional(&s.db).await?.ok_or_else(||bad("工单不存在或需管理员处理"))?;
-    let mut messages:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',m.id,'user_id',m.user_id,'body',m.body,'created_at',m.created_at,'name',u.name,'role',u.role) FROM ticket_messages m JOIN users u ON u.id=m.user_id WHERE m.ticket_id=$1 AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT 101").bind(id).bind(q.before).fetch_all(&s.db).await?;
+    let mut messages:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',m.id,'user_id',m.user_id,'body',m.body,'created_at',m.created_at,'name',u.name,'role',u.role,'has_image',EXISTS(SELECT 1 FROM ticket_images i WHERE i.message_id=m.id)) FROM ticket_messages m JOIN users u ON u.id=m.user_id WHERE m.ticket_id=$1 AND ($2::bigint IS NULL OR m.id<$2) ORDER BY m.id DESC LIMIT 101").bind(id).bind(q.before).fetch_all(&s.db).await?;
     let more = messages.len() > 100;
     messages.truncate(100);
     messages.reverse();
@@ -99,6 +114,7 @@ pub async fn ticket(
 #[serde(deny_unknown_fields)]
 pub struct Reply {
     body: String,
+    image: Option<String>,
     #[serde(default)]
     close: bool,
 }
@@ -106,11 +122,16 @@ pub async fn reply(
     State(s): State<App>,
     h: HeaderMap,
     Path(id): Path<i64>,
-    Json(b): Json<Reply>,
+    request: axum::extract::Request,
 ) -> Api<Json<Value>> {
     let a = auth::support(&s, &h, true).await?;
     auth::rate(&s, "support-reply", &a.user.id.to_string(), 3600, 600).await?;
-    if b.body.len() > 8000 || (!b.close && b.body.trim().is_empty()) {
+    let b: Reply = crate::ticket_images::input(request, &s).await?;
+    let has_content = !b.body.trim().is_empty() || b.image.is_some();
+    if b.image.is_some() {
+        crate::ticket_images::check_rate(&s, a.user.id, &a.user.role).await?;
+    }
+    if b.body.len() > 8000 || (!b.close && !has_content) {
         return Err(bad("请填写有效的工单内容（最多 8000 字节）"));
     }
     let mut tx = s.db.begin().await?;
@@ -134,7 +155,7 @@ pub async fn reply(
     if status == "closed" {
         return Err(bad("工单已关闭"));
     }
-    if !b.body.trim().is_empty() {
+    if has_content {
         let mid: i64 = sqlx::query_scalar(
             "INSERT INTO ticket_messages(ticket_id,user_id,body) VALUES($1,$2,$3) RETURNING id",
         )
@@ -143,6 +164,7 @@ pub async fn reply(
         .bind(b.body.trim())
         .fetch_one(&mut *tx)
         .await?;
+        crate::ticket_images::store(&mut tx, id, mid, b.image).await?;
         crate::telegram::ticket_message(&mut tx, mid).await?;
         crate::mail::ticket_reply(&s, &mut tx, mid).await?;
     }

@@ -1,3 +1,4 @@
+import { TicketMessageContent, TicketReplyForm } from "./ticket-message";
 import { RichText } from "./rich-text";
 import {
   BookOpen,
@@ -774,7 +775,6 @@ export function TicketsPage({ support = false }: { support?: boolean } = {}) {
     }),
     [detail, D] = useState<Row | null>(null),
     [subject, T] = useState(""),
-    [body, V] = useState(""),
     [priority, Q] = useState(1),
     [err, E] = useState(""),
     [older, Older] = useState<Row[]>([]),
@@ -785,7 +785,6 @@ export function TicketsPage({ support = false }: { support?: boolean } = {}) {
     follow = useRef(true);
   useEffect(() => {
     D(null);
-    V("");
     T("");
     E("");
     Q(1);
@@ -850,24 +849,36 @@ export function TicketsPage({ support = false }: { support?: boolean } = {}) {
       LoadingEarlier(false);
     }
   }
-  async function reply(close = false) {
-    if (busy) return;
+  async function reply(
+    body: string,
+    image: string | undefined,
+    close: boolean,
+  ) {
+    if (busy) return false;
     B(true);
     E("");
     try {
       const r = await api<Row>(endpoint + "/" + id, "POST", {
         ...(support ? {} : { subject, priority }),
         body,
+        image,
         close,
       });
       follow.current = true;
-      V("");
       T("");
-      if (id !== r.id) S(r.id);
-      else D(await api(endpoint + "/" + r.id));
       data.refresh();
+      if (id !== r.id) S(r.id);
+      else {
+        try {
+          D(await api(endpoint + "/" + r.id));
+        } catch (e) {
+          E((e as Error).message);
+        }
+      }
+      return true;
     } catch (e) {
       E((e as Error).message);
+      return false;
     } finally {
       B(false);
     }
@@ -1064,10 +1075,20 @@ export function TicketsPage({ support = false }: { support?: boolean } = {}) {
                           : "用户"}
                       <time>{stamp(m.created_at)}</time>
                     </small>
-                    <p>{m.body}</p>
+                    <TicketMessageContent
+                      body={m.body}
+                      hasImage={m.has_image}
+                      ticketId={detail.ticket.id}
+                      messageId={m.id}
+                    />
                   </article>
                 ))}
               </div>
+              {detail.ticket.status === "answered" && detail.withdrawal?.status !== "pending" && (
+                <p className="muted">
+                  客服回复后，用户连续 72 小时未回复，工单将自动关闭。
+                </p>
+              )}
               {detail.ticket.status === "closed" && (
                 <div className="ticket-closed">
                   此工单已关闭{!admin ? "，如需进一步帮助，请新建工单。" : "。"}
@@ -1076,12 +1097,11 @@ export function TicketsPage({ support = false }: { support?: boolean } = {}) {
             </>
           )}
           {(!id || (detail && detail.ticket.status !== "closed")) && (
-            <form
-              className="stack-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void reply();
-              }}
+            <TicketReplyForm
+              key={id}
+              creating={id === 0}
+              busy={busy}
+              send={reply}
             >
               {id === 0 && (
                 <>
@@ -1105,31 +1125,7 @@ export function TicketsPage({ support = false }: { support?: boolean } = {}) {
                   </Field>
                 </>
               )}
-              <Field label="工单内容">
-                <textarea
-                  required
-                  maxLength={8000}
-                  rows={4}
-                  value={body}
-                  onChange={(e) => V(e.target.value)}
-                />
-              </Field>
-              <div className="row-actions">
-                <button className="primary" disabled={busy}>
-                  发送{id ? "回复" : "工单"}
-                </button>
-                {!!id && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void reply(true)}
-                  >
-                    关闭工单
-                  </button>
-                )}
-              </div>
-            </form>
+            </TicketReplyForm>
           )}
         </Modal>
       )}

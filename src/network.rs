@@ -290,6 +290,7 @@ pub struct NodeRow {
     pub name: String,
     pub address: String,
     pub port: i32,
+    pub relay_port: Option<i32>,
     pub sni: String,
     pub insecure: bool,
     pub padding: Value,
@@ -299,6 +300,11 @@ pub struct NodeRow {
     pub certificate: String,
     pub private_key: String,
     pub cert_sha256: String,
+}
+impl NodeRow {
+    pub fn connection_port(&self) -> i32 {
+        self.relay_port.unwrap_or(self.port)
+    }
 }
 pub async fn nodes(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     auth::admin(&s, &h, false).await?;
@@ -341,6 +347,8 @@ pub struct NodeInput {
     pub server_id: i64,
     pub address: String,
     pub port: u16,
+    pub relay_enabled: Option<bool>,
+    pub relay_port: Option<u16>,
     #[serde(default)]
     pub sni: String,
     #[serde(default)]
@@ -383,6 +391,10 @@ async fn save_node(s: &App, id: Option<i64>, mut b: NodeInput, a: i64, ip: Strin
             }
             b.private_key = secrets::open(s, &source.private_key)?;
         }
+    }
+    match (b.relay_enabled, b.relay_port) {
+        (Some(true), Some(1..=u16::MAX)) | (Some(false) | None, None) => {}
+        _ => return Err(bad("启用中转模式时请填写 1–65535 的中转连接端口")),
     }
     b.rate_schedule.validate().map_err(bad)?;
     let multiplier = b.multiplier.unwrap_or(1.0);
@@ -649,12 +661,14 @@ async fn save_node(s: &App, id: Option<i64>, mut b: NodeInput, a: i64, ip: Strin
         sqlx::query_scalar("INSERT INTO nodes(server_id,name,address,port,sni,insecure,padding,cert_mode,cert_domain,acme_email,certificate,private_key,cert_sha256,enabled,protocol,ss_method,ss_obfs,ss_host,ss_server_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id").bind(b.server_id).bind(&name).bind(&b.address).bind(i32::from(b.port)).bind(&b.sni).bind(b.insecure).bind(&padding).bind(&b.cert_mode).bind(&b.cert_domain).bind(&b.acme_email).bind(&cert).bind(&key).bind(&fingerprint).bind(b.enabled).bind(&b.protocol).bind(&b.ss_method).bind(&b.ss_obfs).bind(&b.ss_host).bind(&ss_server_key).fetch_one(&mut *tx).await?
     };
     sqlx::query(
-        "UPDATE nodes SET multiplier_bps=$1,protocol_options=$3,rate_schedule=$4 WHERE id=$2",
+        "UPDATE nodes SET multiplier_bps=$1,protocol_options=$3,rate_schedule=$4,relay_port=CASE WHEN $5 THEN $6 ELSE relay_port END WHERE id=$2",
     )
     .bind(multiplier_bps)
     .bind(newid)
     .bind(&b.protocol_options)
     .bind(sqlx::types::Json(&b.rate_schedule))
+    .bind(b.relay_enabled.is_some())
+    .bind(b.relay_port.map(i32::from))
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM node_plans WHERE node_id=$1")
@@ -1080,7 +1094,7 @@ pub async fn subscription(
                 n.address.clone()
             };
             if n.protocol == "shadowsocks" {
-                let mut uri = url::Url::parse(&format!("ss://{host}:{}/", n.port))
+                let mut uri = url::Url::parse(&format!("ss://{host}:{}/", n.connection_port()))
                     .map_err(|_| bad("节点地址无效"))?;
                 // SIP002: AEAD-2022 credentials stay percent-encoded, not Base64 userinfo.
                 uri.set_username(&n.ss_method)
@@ -1100,7 +1114,7 @@ pub async fn subscription(
                 lines.push(uri.to_string());
                 continue;
             }
-            let mut uri = url::Url::parse(&format!("anytls://{host}:{}/", n.port))
+            let mut uri = url::Url::parse(&format!("anytls://{host}:{}/", n.connection_port()))
                 .map_err(|_| bad("节点地址无效"))?;
             uri.set_username(&password)
                 .map_err(|_| bad("节点凭据无效"))?;

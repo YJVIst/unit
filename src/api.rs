@@ -128,12 +128,63 @@ pub struct ListQuery {
     from: Option<NaiveDate>,
     to: Option<NaiveDate>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserSearch {
+    q: String,
+}
+impl UserSearch {
+    pub(crate) async fn filters(self, s: &App) -> Api<(String, Option<Vec<u8>>)> {
+        let value = self.q.trim();
+        if value.len() > 2048 {
+            return Err(bad("搜索内容过长"));
+        }
+        if !value.contains("://") && !value.contains("/subscribe/") && !value.starts_with('/') {
+            return Ok((value.to_owned(), None));
+        }
+        let invalid = || bad("请粘贴本站完整的订阅链接");
+        let url = reqwest::Url::parse(value).map_err(|_| invalid())?;
+        if !matches!(url.scheme(), "https" | "http")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || value.contains('\\')
+            || value.chars().any(char::is_whitespace)
+        {
+            return Err(invalid());
+        }
+        let token = url.path().strip_prefix("/subscribe/").ok_or_else(invalid)?;
+        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(invalid());
+        }
+        let origin = url.origin();
+        let primary = reqwest::Url::parse(&s.origin).is_ok_and(|site| site.origin() == origin);
+        if !primary && !crate::domains::allowed(s, Some(&origin.ascii_serialization())).await {
+            return Err(invalid());
+        }
+        Ok((String::new(), Some(crate::secrets::digest(token))))
+    }
+}
+
+pub async fn search_users(
+    State(s): State<App>,
+    h: HeaderMap,
+    Query(mut query): Query<ListQuery>,
+    Json(search): Json<UserSearch>,
+) -> Api<Json<Value>> {
+    auth::admin(&s, &h, true).await?;
+    let (keyword, token_hash) = search.filters(&s).await?;
+    query.q = Some(keyword);
+    list_users(&s, query, token_hash).await
+}
 pub async fn users(
     State(s): State<App>,
     h: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Api<Json<Value>> {
     auth::admin(&s, &h, false).await?;
+    list_users(&s, query, None).await
+}
+async fn list_users(s: &App, query: ListQuery, token_hash: Option<Vec<u8>>) -> Api<Json<Value>> {
     let size = page_size(query.page_size, 15)?;
     let page = query.page.unwrap_or(1).clamp(1, 1000000);
     let q = query.q.unwrap_or_default();
@@ -149,14 +200,15 @@ pub async fn users(
     if plan.is_some_and(|p| p < 0) {
         return Err(bad("套餐筛选无效"));
     }
-    let filter = " FROM users WHERE deleted_at IS NULL AND position(lower($1) in lower(email||' '||name))>0 AND ($2::boolean IS NULL OR enabled=$2) AND ($3::bigint IS NULL OR ($3=0 AND NOT EXISTS(SELECT 1 FROM grants g WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now())) OR EXISTS(SELECT 1 FROM grants g WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now() AND g.plan_id=$3))";
+    let filter = " FROM users WHERE deleted_at IS NULL AND ($4::bytea IS NULL OR id=(SELECT user_id FROM proxy_credentials WHERE token_hash=$4)) AND position(lower($1) in lower(email||' '||name))>0 AND ($2::boolean IS NULL OR enabled=$2) AND ($3::bigint IS NULL OR ($3=0 AND NOT EXISTS(SELECT 1 FROM grants g WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now())) OR EXISTS(SELECT 1 FROM grants g WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now() AND g.plan_id=$3))";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*){filter}"))
         .bind(&q)
         .bind(enabled)
         .bind(plan)
+        .bind(token_hash.as_deref())
         .fetch_one(&s.db)
         .await?;
-    let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT (to_jsonb(users)-'password_hash')||jsonb_build_object('available_balance_cents',available_balance(users),'online_devices',(SELECT count(DISTINCT ip) FROM online_devices WHERE user_id=users.id AND admitted AND last_seen>now()-interval '15 seconds'),'grant',(SELECT grant_public(g)||jsonb_build_object('plan_name',p.name) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now())){filter} ORDER BY id DESC LIMIT $5 OFFSET $4")).bind(q).bind(enabled).bind(plan).bind((page-1)*size).bind(size).fetch_all(&s.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT (to_jsonb(users)-'password_hash')||jsonb_build_object('available_balance_cents',available_balance(users),'online_devices',(SELECT count(DISTINCT ip) FROM online_devices WHERE user_id=users.id AND admitted AND last_seen>now()-interval '15 seconds'),'grant',(SELECT grant_public(g)||jsonb_build_object('plan_name',p.name) FROM grants g JOIN plans p ON p.id=g.plan_id WHERE g.user_id=users.id AND g.enabled AND g.expires_at>now())){filter} ORDER BY id DESC LIMIT $5 OFFSET $6")).bind(q).bind(enabled).bind(plan).bind(token_hash).bind(size).bind((page-1)*size).fetch_all(&s.db).await?;
     Ok(Json(
         json!({"items":rows,"total":total,"page":page,"page_size":size}),
     ))

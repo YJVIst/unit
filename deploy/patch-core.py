@@ -22,7 +22,7 @@ p=root/'protocol/anytls/inbound.go';s=p.read_text();needle='\th.router.RouteConn
 
 # Security-reviewed dependency lock. Refuse a different upstream tree.
 import hashlib
-expected_mod = "e5f23c00072adeee7285fabe8ea8dab9049ed8ae5e86fbf06b7a033b6126d24c"
+expected_mod = "7474d73a63c67cf73253f7d3bd771deecbc096d3fa939bd365480e4d04cb2c21"
 assert hashlib.sha256((root/'go.mod').read_bytes()).hexdigest() == expected_mod, 'Unexpected upstream dependency manifest'
 for filename in ['go.mod', 'go.sum']:
     (root/filename).write_bytes((pathlib.Path(__file__).parent/('core-'+filename)).read_bytes())

@@ -1,3 +1,4 @@
+import { MeteredProtection, type Protection } from "./metered-protection";
 import { storePrices } from "./plan-prices";
 import { AlertCircle, ArrowUpRight, Network, X } from "lucide-react";
 import React, {
@@ -254,6 +255,7 @@ type Grant = {
   metered_rate: number;
   metered_min: number;
   metered_paused: boolean;
+  metered_limit?: "daily" | "monthly" | "";
   plan_id: number;
   prices: Record<string, number>;
   next_reset_at: string;
@@ -273,6 +275,7 @@ type Grant = {
   user_enabled: boolean;
 };
 type Subscription = {
+  protection?: Protection | null;
   frozen?: boolean;
   private_doh?: { enabled: boolean; status?: string; url?: string };
   grant: Grant | null;
@@ -450,8 +453,10 @@ export function SubscriptionPage() {
             {g && g.metered_rate > 0 && (
               <div className="subscription-renew">
                 <p>
-                  流量费累计满 ¥1 合并扣款。余额不足 ¥1 时可继续使用，用尽后立即结清并暂停节点。钱包达到 ¥
-                  {(g.metered_min / 100).toFixed(2)} 后自动恢复。
+                  流量费累计满 ¥1 合并扣款。余额不足 ¥1
+                  时可继续使用，用尽后立即结清并暂停节点。钱包达到 ¥
+                  {(g.metered_min / 100).toFixed(2)}{" "}
+                  后且未达到消费上限时自动恢复。
                 </p>
                 <div className="row-actions">
                   <a className="secondary" href="/app/wallet">
@@ -512,6 +517,18 @@ export function SubscriptionPage() {
               </div>
             )}
           </section>
+          {g && g.metered_rate > 0 && d?.protection && (
+            <MeteredProtection
+              key={g.id}
+              grant={g.id}
+              data={d.protection}
+              limit={g.metered_limit}
+              refresh={() => {
+                setMessage("消费保护设置已保存");
+                data.refresh();
+              }}
+            />
+          )}
           <section className="card network-node-list">
             <div className="card-heading">
               <div>
@@ -682,7 +699,11 @@ const grantState = (g: Grant) =>
         ? "已过期"
         : g.metered_rate
           ? g.metered_paused
-            ? "余额不足，已暂停"
+            ? g.metered_limit === "monthly"
+              ? "达到月上限，已暂停"
+              : g.metered_limit === "daily"
+                ? "达到日上限，已暂停"
+                : "余额不足，已暂停"
             : "使用中"
           : g.upload + g.download >= g.quota_bytes
             ? "流量用尽"

@@ -13,6 +13,7 @@ pub fn destination(kind: &str, vars: &Value, origin: &str) -> String {
         "telegram_unlink" => "/app/security".to_owned(),
         "password_reset" => "/forgot-password".to_owned(),
         "auto_renew_success" | "auto_renew_attention" => "/app/security".to_owned(),
+        "metered_low" => "/app/wallet".to_owned(),
         "expiry" | "traffic" => "/app/subscription".to_owned(),
         "ticket_reply" => format!(
             "/app/tickets?ticket={}",
@@ -40,6 +41,7 @@ pub fn html(
         "auto_renew_success" => ("自动续费成功", "查看续费设置"),
         "auto_renew_attention" => ("自动续费提醒", "处理续费"),
         "expiry" => ("套餐到期提醒", "查看我的订阅"),
+        "metered_low" => ("按量套餐余额提醒", "前往充值"),
         "traffic" => ("流量使用提醒", "查看我的订阅"),
         "login" => ("账户安全", "查看账户"),
         "ticket_reply" => ("工单新回复", "查看工单"),

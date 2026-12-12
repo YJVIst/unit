@@ -6,8 +6,8 @@ parser=argparse.ArgumentParser()
 parser.add_argument('--output-dir',default='release')
 parser.add_argument('--arch',choices=['amd64','arm64','all'],default='all')
 args=parser.parse_args();output=pathlib.Path(args.output_dir).resolve();output.mkdir(parents=True,exist_ok=True)
-version='1.14.4';build_version=version+'-yjunit.5';source='https://codeload.github.com/SagerNet/sing-box/tar.gz/refs/tags/v'+version
-expected='0958ccd23b1ea9a141d715d15478b1e040fd04bcca19d8ff5529636b1b753e18'
+version='1.14.7';build_version=version+'-yjunit.5';source='https://codeload.github.com/SagerNet/sing-box/tar.gz/refs/tags/v'+version
+expected='f8f226d3facdb90f93e6b1d5a134e5cdb495a201e92a35a5e30386c4eadd12be'
 with tempfile.TemporaryDirectory(prefix='astriva-core-build-') as temp:
  root=pathlib.Path(temp);data=urllib.request.urlopen(source,timeout=120).read()
  if hashlib.sha256(data).hexdigest()!=expected:raise SystemExit('Upstream archive checksum mismatch; review the pinned source before rebuilding')

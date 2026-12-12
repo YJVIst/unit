@@ -749,6 +749,8 @@ const actionNames: Record<string, string> = {
   "server.rebind": "更新 SSH 指纹",
   "server.deploy": "安装被控",
   "server.delete": "删除服务器",
+  "server.engine_restart": "重启指定内核",
+  "metered.limits": "修改按量消费保护",
   "server.update": "修改服务器",
   "server.create": "添加服务器",
   "account.register": "用户注册",

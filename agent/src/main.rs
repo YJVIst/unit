@@ -2,6 +2,8 @@
 mod admission;
 mod auth_retry;
 mod channel;
+mod engines;
+use engines::Supervisor;
 mod installation;
 mod inventory;
 mod journal;
@@ -212,7 +214,7 @@ fn acknowledge(
 }
 struct Runtime {
     xray: xray::Runtime,
-    applied_revision: String,
+    engines: Supervisor,
     protocols_supported: bool,
     authorized_until: i64,
     shadowsocks_supported: bool,
@@ -257,14 +259,6 @@ fn configuration_hash(nodes: &mut [astriva_protocol::Node]) -> Result<String> {
     Ok(hex::encode(Sha256::digest(encoded?)))
 }
 impl Runtime {
-    async fn collect(&mut self) -> Result<()> {
-        let xr = self
-            .xray
-            .collect(&mut self.pending, &mut self.journal)
-            .await;
-        let sb = self.collect_singbox().await;
-        xr.and(sb)
-    }
     async fn collect_singbox(&mut self) -> Result<()> {
         if self.child.is_none() {
             return Ok(());
@@ -310,15 +304,6 @@ impl Runtime {
         }
         Ok(())
     }
-    async fn stop(&mut self) {
-        let _ = self
-            .xray
-            .collect(&mut self.pending, &mut self.journal)
-            .await;
-        self.xray.stop().await;
-        self.stop_singbox().await;
-        self.applied_revision.clear();
-    }
     async fn stop_singbox(&mut self) {
         let _ = self.collect_singbox().await;
         if let Some(mut c) = self.child.take() {
@@ -328,66 +313,6 @@ impl Runtime {
         self.hash.clear();
         self.revision.clear();
         self.authorized_until = 0;
-    }
-    async fn apply(&mut self, c: &AgentConfig, d: &Desired, deadline: Instant) -> Result<()> {
-        let alive = self
-            .child
-            .as_mut()
-            .is_none_or(|c| c.try_wait().is_ok_and(|v| v.is_none()))
-            && self
-                .xray
-                .child
-                .as_mut()
-                .is_none_or(|c| c.try_wait().is_ok_and(|v| v.is_none()));
-        let expiry = if self.child.is_some() {
-            self.authorized_until
-        } else {
-            i64::MAX
-        };
-        if alive
-            && self.applied_revision == d.revision
-            && now() < expiry.min(self.xray.authorized_until())
-        {
-            return Ok(());
-        }
-        let mut sb = Desired {
-            doh_server:false,
-            lease_seconds: d.lease_seconds,
-            revision: d.revision.clone(),
-            nodes: vec![],
-        };
-        let mut xr = Desired {
-            doh_server:false,
-            lease_seconds: d.lease_seconds,
-            revision: d.revision.clone(),
-            nodes: vec![],
-        };
-        for n in &d.nodes {
-            if astriva_protocol::xray::enabled(&n.protocol, &n.protocol_options) {
-                xr.nodes.push(n.clone());
-            } else {
-                sb.nodes.push(n.clone());
-            }
-        }
-        // The existing certificate provider owns challenge/renewal for both cores.
-        let mut acme: Vec<(String, String)> = xr
-            .nodes
-            .iter()
-            .filter(|n| n.cert_mode == "acme" && n.users.iter().any(|u| u.expires_at > now()))
-            .map(|n| (n.cert_domain.clone(), n.acme_email.clone()))
-            .collect();
-        acme.sort();
-        acme.dedup();
-        self.apply_singbox(c, &sb, deadline, &acme).await?;
-        self.xray
-            .apply(c, &xr, deadline, &mut self.pending, &mut self.journal)
-            .await?;
-        self.applied_revision = if self.xray.waiting.is_empty() {
-            d.revision.clone()
-        } else {
-            String::new()
-        };
-        Ok(())
     }
     async fn apply_singbox(
         &mut self,
@@ -710,10 +635,21 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
             .connect_timeout(Duration::from_secs(2))
             .timeout(Duration::from_secs(2))
             .connect_lazy();
-    let core_version = match Command::new(&c.core_path).arg("version").output().await {
-        Ok(v) if v.status.success() => String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("unknown").to_owned(),
-        _ if paused => String::new(),
-        _ => anyhow::bail!("sing-box missing"),
+    let core_version = match tokio::time::timeout(
+        Duration::from_secs(5),
+        Command::new(&c.core_path)
+            .arg("version")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    {
+        Ok(Ok(v)) if v.status.success() => String::from_utf8_lossy(&v.stdout)
+            .lines()
+            .next()
+            .unwrap_or("unknown")
+            .to_owned(),
+        _ => String::new(),
     };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -742,7 +678,7 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
         .and_then(|v| serde_json::from_slice::<astriva_protocol::NetworkTuning>(&v).ok());
     let mut r = Runtime {
         xray: xray::Runtime::new(&c, budget.entries).await?,
-        applied_revision: String::new(),
+        engines: Supervisor::default(),
         authorized_until: 0,
         protocols_supported: core_version
             .split_once("-yjunit.")
@@ -775,7 +711,7 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
     let mut desired: Option<Desired> = None;
     let mut error = String::new();
     let mut reporting = ReportingHealth::default();
-    let mut monitor_failed = false;
+
     let mut pacing = resources::Pacing::new(budget.batch);
     let mut report_started = Instant::now();
     let mut report_has_usage = false;
@@ -783,7 +719,7 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
     let mut next_idle = Instant::now();
     let mut pressure = false;
     let mut report_job = tokio::task::JoinSet::<(Vec<Usage>, Result<channel::Reply>)>::new();
-    let mut device_job = tokio::task::JoinSet::new();
+    let mut device_job = engines::DeviceJobs::default();
     let mut config_job = tokio::task::JoinSet::new();
     let mut inventory_job = tokio::task::JoinSet::new();
     let mut inventory = None;
@@ -831,8 +767,9 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
                 false
             },
             result=device_job.join_next(),if !device_job.is_empty()=>{
-                monitor_failed = !matches!(result,Some(Ok(Ok(()))));
-                if monitor_failed {error="设备监控暂不可用".into();r.stop().await;}
+                if let Some((core, pid, Err(_))) = result && r.pid(core)==Some(pid) {
+                    r.fail_core(core,"设备监控暂不可用".into()).await;
+                }
                 false
             },
             result=report_job.join_next(),if !report_job.is_empty()=>{
@@ -898,7 +835,7 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
                     doh_role.send_replace(false);
                     reporting.blocked = true;
                     report_job = tokio::task::JoinSet::new();
-                    device_job = tokio::task::JoinSet::new();
+                    device_job = engines::DeviceJobs::default();
                     config_job = tokio::task::JoinSet::new();
                 }
                 _ => {}
@@ -909,7 +846,7 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
             desired = None;
             doh_role.send_replace(false);
             config_job = tokio::task::JoinSet::new();
-            device_job = tokio::task::JoinSet::new();
+            device_job = engines::DeviceJobs::default();
         }
         if last.elapsed() > lease {
             r.stop().await;
@@ -923,27 +860,7 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
                 inventory_job.spawn(inventory::collect(inventory.clone()));
             }
             pressure = resources::pressure();
-            if r.child.is_none() && r.xray.child.is_none() {
-                monitor_failed = false;
-            }
-            if r.child.is_some() || r.xray.child.is_some() {
-                if r.collect().await.is_err() {
-                    monitor_failed = true;
-                    error = "流量统计暂不可用".into();
-                    r.stop().await;
-                } else {
-                    monitor_failed = false;
-                }
-            }
-            if (r.child.is_some() || r.xray.child.is_some())
-                && device_job.is_empty()
-            {
-                device_job.spawn(xray::devices(
-                    r.child.is_some().then(|| r.clash_secret.clone()),
-                    r.xray.child.is_some().then(|| r.xray.control.clone()),
-                    transport.clone(),
-                ));
-            }
+            r.sample(&mut device_job, &transport).await;
             if !transport.control_connected()
                 && config_job.is_empty()
                 && transport.auth_retry_after().is_zero()
@@ -1014,17 +931,11 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
                 version: env!("CARGO_PKG_VERSION").into(),
                 core_version: core_version.clone(),
                 xray_version: r.xray.version.clone(),
-                revision: r.applied_revision.clone(),
-                running: !r.applied_revision.is_empty()
-                    && r.child
-                        .as_mut()
-                        .is_none_or(|c| c.try_wait().is_ok_and(|v| v.is_none()))
-                    && r.xray
-                        .child
-                        .as_mut()
-                        .is_none_or(|c| c.try_wait().is_ok_and(|v| v.is_none())),
+                engines: r.engines.report(),
+                revision: r.engines.applied_revision().to_owned(),
+                running: !r.engines.applied_revision().is_empty(),
                 error: heartbeat_error(
-                    &heartbeat_error(&error, &r.xray.waiting),
+                    &heartbeat_error(&error, &r.engines.errors()),
                     &reporting.error,
                 ),
                 usage: batch.clone(),
@@ -1055,7 +966,6 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
         }
         if last.elapsed() <= lease
             && reporting.permits_running()
-            && !monitor_failed
             && r.pending.len() <= budget.entries
             && r.journal.healthy()
             && r.journal.delivery_healthy()
@@ -1067,17 +977,12 @@ async fn run(cli: Cli, budget: resources::Budget) -> Result<()> {
                 }
                 continue;
             }
-            match r.apply(&c, d, last + lease).await {
-                Ok(()) => error.clear(),
-                Err(e) => {
-                    error = e.to_string();
-                    r.stop().await;
-                }
-            }
+            r.apply(&c, d, last + lease).await;
+            error.clear();
         }
     }
     report_job.abort_all();
-    device_job.abort_all();
+    drop(device_job);
     config_job.abort_all();
     r.stop().await;
     r.journal.shutdown(r.pending).await?;

@@ -11,8 +11,8 @@ toolchain = subprocess.check_output(['go','version'],text=True).strip()
 match = re.search(r'go(\d+)\.(\d+)\.(\d+)', toolchain)
 if not match or tuple(map(int,match.groups())) < (1,27,3):
     raise SystemExit('Xray requires Go 1.27.3+ (crypto/x509 security fix); set GOTOOLCHAIN=go1.27.3')
-version = '26.10.29'; source = 'https://codeload.github.com/XTLS/Xray-core/tar.gz/refs/tags/v'+version
-expected = 'ee22c6f21855f70a52e19bff02fa71f4b28ce071d83ff9154fafcaa0f315a642'
+version = '26.11.9'; source = 'https://codeload.github.com/XTLS/Xray-core/tar.gz/refs/tags/v'+version
+expected = 'd5a47bed1b85e1cdfe3cb2f88a02e2db7144f0f8bee541d20b84fafa8fdf6c8d'
 with tempfile.TemporaryDirectory(prefix='astriva-xray-build-') as temp:
     root = pathlib.Path(temp); data = urllib.request.urlopen(source, timeout=120).read()
     if hashlib.sha256(data).hexdigest() != expected: raise SystemExit('Pinned Xray checksum mismatch')

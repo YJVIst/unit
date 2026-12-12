@@ -76,8 +76,8 @@ go version
 
 ```bash
 cd /opt/astriva-build
-git clone --depth 1 --branch v0.24.14 https://github.com/YJVIst/unit.git
-git clone --depth 1 --branch v0.24.14 https://github.com/YJVIst/Astriva.git
+git clone --depth 1 --branch v0.24.15 https://github.com/YJVIst/unit.git
+git clone --depth 1 --branch v0.24.15 https://github.com/YJVIst/Astriva.git
 cd unit
 npm --prefix web ci
 npm --prefix web run build
@@ -87,7 +87,7 @@ case "$(uname -m)" in x86_64) ARCH=amd64;; aarch64|arm64) ARCH=arm64;; *) exit 1
 
 前端必须先构建，Rust 主控会嵌入 `web/dist/`。此处使用本机默认 target，生成的主控依赖本机 glibc；在同系统部署，或为目标系统重新编译。官方发布的主控采用 musl 静态编译，避免跨发行版 glibc 问题。
 
-`build-core.py` 校验 sing-box 1.14.4 固定上游压缩包哈希，应用设备准入、用户连接元数据与内容审计补丁，采用仓库锁定的安全修复依赖（`core-go.mod` / `core-go.sum`），启用统计 API，再生成 core 二进制、**对应的已打补丁源码包**、许可证和构建清单。不要直接拿普通官方内核替换：普通构建缺少本项目需要的用户设备准入和计量集成。
+`build-core.py` 校验 sing-box 1.14.7 固定上游压缩包哈希，应用设备准入、用户连接元数据与内容审计补丁，采用仓库锁定的安全修复依赖（`core-go.mod` / `core-go.sum`），启用统计 API，再生成 core 二进制、**对应的已打补丁源码包**、许可证和构建清单。不要直接拿普通官方内核替换：普通构建缺少本项目需要的用户设备准入和计量集成。
 
 主控包不再携带被控和代理内核。接入命令会根据节点架构从 `YJVIst/Astriva-node` 下载；安装主控不需要本地构建这些程序。
 

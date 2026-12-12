@@ -42,8 +42,8 @@ ACME 仍由现有 sing-box 证书提供器统一申请和续签，Xray 自动读
 保留现有 sing-box 构建流程，另构建 Xray：
 
 ```bash
-# 需要 Python 3.10+、Go 1.27.3，以及 Rust 项目所需工具链
-GOTOOLCHAIN=go1.27.3 python3 deploy/build-xray.py --output-dir releases --arch all
+# 需要 Python 3.10+、Go 1.27.4，以及 Rust 项目所需工具链
+GOTOOLCHAIN=go1.27.4 python3 deploy/build-xray.py --output-dir releases --arch all
 cargo build --release --workspace
 ```
 

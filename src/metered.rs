@@ -145,3 +145,110 @@ pub(crate) async fn settle_idle(s: &App) -> Api<()> {
     tx.commit().await?;
     Ok(())
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    expected_grant: i64,
+    version: i64,
+    daily_cents: i64,
+    monthly_cents: i64,
+    alert_cents: i64,
+}
+
+pub async fn save_limits(
+    State(s): State<App>,
+    h: HeaderMap,
+    Json(b): Json<Limits>,
+) -> Api<Json<Value>> {
+    let uid = auth::require(&s, &h, true).await?.user.id;
+    if [b.daily_cents, b.monthly_cents, b.alert_cents]
+        .iter()
+        .any(|v| !(0..=100_000_000_000).contains(v))
+    {
+        return Err(bad("每项金额应在 0 到 10 亿元之间"));
+    }
+    let mut tx = s.db.begin().await?;
+    billing::lock(&mut tx).await?;
+    let version: Option<i64> = sqlx::query_scalar(
+        "SELECT coalesce(l.version,0) FROM users u JOIN grants g ON g.user_id=u.id
+         LEFT JOIN metered_limits l ON l.user_id=u.id
+         WHERE u.id=$1 AND u.enabled AND NOT u.subscription_frozen AND g.id=$2 AND g.enabled
+           AND g.metered_rate>0 AND g.expires_at>now() FOR UPDATE OF u,g",
+    )
+    .bind(uid)
+    .bind(b.expected_grant)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if version != Some(b.version) {
+        return Err(bad("套餐或保护设置已变化，请刷新后重试"));
+    }
+    // Lock in the previous terms before lowering a cap or changing plans.
+    flush(&mut tx, uid).await?;
+    sqlx::query(
+        "INSERT INTO metered_limits(user_id,daily_cents,monthly_cents,alert_cents)
+        VALUES($1,$2,$3,$4) ON CONFLICT(user_id) DO UPDATE SET daily_cents=$2,monthly_cents=$3,
+        alert_cents=$4,version=metered_limits.version+1",
+    )
+    .bind(uid)
+    .bind(b.daily_cents)
+    .bind(b.monthly_cents)
+    .bind(b.alert_cents)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("SELECT refresh_metered_access($1)")
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    auth::event(&mut tx, Some(uid), "metered.limits", Some(uid), "").await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+pub async fn summary(s: &App, uid: i64) -> Api<Value> {
+    Ok(sqlx::query_scalar("WITH wallet AS MATERIALIZED (
+        SELECT u.balance_cents,available_balance(u) AS available,metered_today() AS today,
+          (SELECT (max(metered_last_usage) AT TIME ZONE 'Asia/Hong_Kong')::date
+           FROM metered_unsettled_usage WHERE user_id=u.id) AS pending_day
+        FROM users u WHERE u.id=$1
+    ), costs AS (
+        SELECT -delta_cents AS cents,coalesce(metered_day,(created_at AT TIME ZONE 'Asia/Hong_Kong')::date) AS day
+        FROM balance_ledger WHERE user_id=$1 AND kind='metered_usage'
+        UNION ALL
+        SELECT balance_cents-available,coalesce(pending_day,today) FROM wallet WHERE balance_cents>available
+    )
+    SELECT jsonb_build_object('version',coalesce(l.version,0),'daily_cents',coalesce(l.daily_cents,0),
+        'monthly_cents',coalesce(l.monthly_cents,0),'alert_cents',coalesce(l.alert_cents,0),
+        'balance_cents',w.available,'pending_cents',w.balance_cents-w.available,
+        'today_cents',coalesce(c.today_cost,0),'month_cents',coalesce(c.month_cost,0),
+        'total_cents',coalesce(c.total,0),'estimate_days',
+        round(w.available::numeric*least(7,1+w.today-c.first_day)/nullif(c.recent,0),1))
+    FROM wallet w LEFT JOIN metered_limits l ON l.user_id=$1
+    CROSS JOIN LATERAL (SELECT sum(cents) AS total,min(day) AS first_day,
+        sum(cents) FILTER(WHERE day=w.today) AS today_cost,
+        sum(cents) FILTER(WHERE day>=date_trunc('month',w.today)::date) AS month_cost,
+        sum(cents) FILTER(WHERE day>w.today-7) AS recent FROM costs) c")
+        .bind(uid).fetch_one(&s.db).await?)
+}
+
+/// Only period-limited grants can resume on the clock. Wallet pauses still
+/// require the minimum top-up, and a fresh grant fences delayed reports.
+pub(crate) async fn refresh(s: &App) -> Api<()> {
+    let ids:Vec<i64> = sqlx::query_scalar("SELECT user_id FROM grants WHERE enabled
+        AND metered_limit<>'' AND metered_resume_on<=metered_today() ORDER BY metered_resume_on,user_id LIMIT 256")
+        .fetch_all(&s.db).await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut tx = s.db.begin().await?;
+    billing::lock(&mut tx).await?;
+    sqlx::query(
+        "SELECT refresh_metered_access(user_id) FROM grants WHERE user_id=ANY($1)
+        AND enabled AND metered_limit<>'' AND metered_resume_on<=metered_today() ORDER BY user_id",
+    )
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}

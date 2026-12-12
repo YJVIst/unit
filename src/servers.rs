@@ -55,7 +55,7 @@ async fn issue(s: &App, tx: &mut Transaction<'_, Postgres>, id: i64, bbr: bool) 
         data_dir: "/var/lib/astriva-agent".into(),
         stats_port: 19091,
     };
-    sqlx::query("UPDATE servers SET token_hash=$2,deploy_state='manual',deploy_error='',last_seen=NULL,running=false,applied_revision='',desired_revision='',last_error='',updater_seen=NULL WHERE id=$1").bind(id).bind(secrets::digest(&token)).execute(&mut **tx).await?;
+    sqlx::query("UPDATE servers SET token_hash=$2,deploy_state='manual',deploy_error='',last_seen=NULL,running=false,engine_report=NULL,engine_restarts='{}',applied_revision='',desired_revision='',last_error='',updater_seen=NULL WHERE id=$1").bind(id).bind(secrets::digest(&token)).execute(&mut **tx).await?;
     sqlx::query("DELETE FROM install_tickets WHERE server_id=$1 OR expires_at<now()")
         .bind(id)
         .execute(&mut **tx)
@@ -131,6 +131,49 @@ pub async fn edit(
 }
 pub async fn command(State(s): State<App>, Path(id): Path<i64>, h: HeaderMap) -> Api<Json<Value>> {
     rotate(s, id, h, false).await
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartEngine {
+    engine: String,
+    restart: i64,
+}
+
+pub async fn restart_engine(
+    State(s): State<App>,
+    Path(id): Path<i64>,
+    h: HeaderMap,
+    Json(b): Json<RestartEngine>,
+) -> Api<Json<Value>> {
+    let a = auth::admin(&s, &h, true).await?;
+    if !matches!(b.engine.as_str(), "sing-box" | "Xray") || !(0..i64::MAX).contains(&b.restart) {
+        return Err(bad("无效的内核或重启序号"));
+    }
+    // Accept one outstanding request per engine. A stale click must never restart it twice.
+    let mut tx = s.db.begin().await?;
+    let changed=sqlx::query("UPDATE servers SET engine_restarts=jsonb_set(engine_restarts,ARRAY[$2::text],to_jsonb($3::bigint+1))
+        WHERE id=$1 AND enabled AND NOT deleted AND last_seen>now()-interval '30 seconds'
+        AND engine_report->'states'->$2->>'state' IN ('running','failed','waiting')
+        AND (engine_report->'states'->$2->>'restart')::bigint=$3
+        AND coalesce((engine_restarts->>$2)::bigint,0)=$3")
+        .bind(id).bind(&b.engine).bind(b.restart).execute(&mut *tx).await?.rows_affected();
+    if changed != 1 {
+        return Err(bad("内核已离线、空闲或正在重启，请刷新后重试"));
+    }
+    sqlx::query("SELECT bump_agent_config('server',$1)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    auth::event(
+        &mut tx,
+        Some(a.user.id),
+        "server.engine_restart",
+        Some(id),
+        &b.engine,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
 }
 pub async fn failover(State(s): State<App>, Path(id): Path<i64>, h: HeaderMap) -> Api<Json<Value>> {
     rotate(s, id, h, true).await

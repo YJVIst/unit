@@ -32,7 +32,7 @@ var yjunitSSScans = make(chan struct{}, 8)
 var errYJunitSS = errors.New("Shadowsocks authentication rejected")
 
 type yjunitSSUser struct {
-	id      int
+	id      multiUser
 	key     []byte
 	service SS.Service
 }
@@ -49,7 +49,7 @@ func (s *yjunitChaCha) NewError(ctx context.Context, e error) { s.handler.NewErr
 func (s *yjunitChaCha) NewPacket(_ context.Context, _ N.PacketConn, _ *buf.Buffer, _ M.Metadata) error {
 	return errors.New("YJunit Shadowsocks is TCP only")
 }
-func (s *yjunitChaCha) UpdateUsersWithPasswords(ids []int, passwords []string) error {
+func (s *yjunitChaCha) UpdateUsersWithPasswords(ids []multiUser, passwords []string) error {
 	keys := make([][]byte, len(passwords))
 	for i, p := range passwords {
 		k, e := base64.StdEncoding.DecodeString(p)
@@ -60,7 +60,7 @@ func (s *yjunitChaCha) UpdateUsersWithPasswords(ids []int, passwords []string) e
 	}
 	return s.UpdateUsers(ids, keys)
 }
-func (s *yjunitChaCha) UpdateUsers(ids []int, keys [][]byte) error {
+func (s *yjunitChaCha) UpdateUsers(ids []multiUser, keys [][]byte) error {
 	if len(ids) != len(keys) || len(ids) > 10000 {
 		return errors.New("ChaCha20 requires at most 10000 users")
 	}

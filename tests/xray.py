@@ -7,6 +7,7 @@ import datetime,pathlib,os,sys,json,time,socket,subprocess,urllib.request,thread
 source=pathlib.Path(__file__).with_name('api.py').read_text().split('\ntry:\n',1)[0]
 exec(compile(source,'<isolated-protocol-fixture>','exec'))
 core=os.environ['ASTRIVA_TEST_XRAY'];agent=os.environ['ASTRIVA_TEST_AGENT'];destination=os.environ['ASTRIVA_TEST_ECHO_ADDRESS']
+client_core=os.environ.get('ASTRIVA_TEST_XRAY_CLIENT',core)
 processes=[];results=[]
 def getsub(url,fmt='sing-box'):return json.load(urllib.request.urlopen(url+'?format='+fmt))
 def probe(outbounds,ok=True,mihomo=False,udp=False,target_host=None):
@@ -15,7 +16,7 @@ def probe(outbounds,ok=True,mihomo=False,udp=False,target_host=None):
     file=root/'client.json';file.write_text(json.dumps(config));file.chmod(0o600)
     with (root/'clients.log').open('a') as lf:
         lf.write('\nCASE '+str(name)+'\n');lf.flush()
-        cmd=[core,'run','-c',str(file)] if not mihomo else [os.environ['ASTRIVA_TEST_MIHOMO'],'-f',str(file),'-d',str(root/'mihomo')]
+        cmd=[client_core,'run','-c',str(file)] if not mihomo else [os.environ['ASTRIVA_TEST_MIHOMO'],'-f',str(file),'-d',str(root/'mihomo')]
         client=subprocess.Popen(cmd,stdout=lf,stderr=lf)
         try:
             for _ in range(60):
@@ -103,7 +104,7 @@ try:
     sb=getsub(url,'sing-box');assert len([o for o in sb['outbounds'] if o['type']=='vless'])==1
     for out in outs:
         file=root/'check.json';file.write_text(json.dumps({'outbounds':[out]}))
-        p=subprocess.run([core,'run','-test','-config',str(file)],capture_output=True)
+        p=subprocess.run([client_core,'run','-test','-config',str(file)],capture_output=True)
         assert p.returncode==0,(out['tag'],p.stderr.decode(),p.stdout.decode())
     passed('all Xray native subscriptions validate; incompatible formats exclude extensions')
     config.update(controller=os.environ['ASTRIVA_TEST_AGENT_ORIGIN'],core_path=os.environ['ASTRIVA_TEST_CORE'],xray_path=core,data_dir=str(root/'agent-data'),stats_port=19091)
@@ -144,14 +145,22 @@ try:
     sql(f"DELETE FROM online_devices WHERE user_id={uid}; UPDATE users SET device_limit=1 WHERE id={uid}; INSERT INTO online_devices(server_id,user_id,ip,admitted) VALUES({sid},{uid},'203.0.113.9',true)")
     probe([target],False)
     sql(f"UPDATE users SET device_limit=NULL WHERE id={uid};DELETE FROM online_devices WHERE user_id={uid}")
-    probe([target])
+    # The control and device channels apply policy changes asynchronously.
+    deadline=time.monotonic()+8
+    while True:
+        try:
+            probe([target])
+            break
+        except AssertionError:
+            if time.monotonic()>=deadline:raise
+            time.sleep(.2)
     passed('device admission denies second device across core boundary and recovers')
     # Hold a stream open: changing a device limit must close an existing session,
     # without relying on a configuration/core restart.
     active=next(x for x in outs if x['tag']=='vless-27')
     cfg={'log':{'loglevel':'warning'},'inbounds':[{'protocol':'socks','listen':'127.0.0.1','port':18090,'settings':{'auth':'noauth'}}],'outbounds':[active]}
     file=root/'active-client.json';file.write_text(json.dumps(cfg));lf=(root/'active-client.log').open('w')
-    cp=subprocess.Popen([core,'run','-config',str(file)],stdout=lf,stderr=lf);processes.append(cp);time.sleep(.3)
+    cp=subprocess.Popen([client_core,'run','-config',str(file)],stdout=lf,stderr=lf);processes.append(cp);time.sleep(.3)
     c=socket.create_connection(('127.0.0.1',18090),3);c.settimeout(10);c.sendall(b'\x05\x01\x00');assert c.recv(2)==b'\x05\x00'
     c.sendall(b'\x05\x01\x00\x01'+socket.inet_aton(destination)+struct.pack('!H',18994));assert c.recv(64)[1]==0
     c.sendall(b'GET /hold HTTP/1.1\r\nHost: echo.test\r\n\r\n');assert b'200' in c.recv(4096)

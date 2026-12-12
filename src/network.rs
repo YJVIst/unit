@@ -286,6 +286,8 @@ pub struct NodeRow {
     pub multiplier_bps: i32,
     #[sqlx(default)]
     pub online: bool,
+    #[sqlx(default)]
+    pub engine_states: Option<Value>,
     pub id: i64,
     pub name: String,
     pub address: String,
@@ -301,16 +303,39 @@ pub struct NodeRow {
     pub private_key: String,
     pub cert_sha256: String,
 }
+fn engine_online(protocol: &str, options: &Value, states: &Value) -> bool {
+    let engine = if astriva_protocol::xray::enabled(protocol, options) {
+        "Xray"
+    } else {
+        "sing-box"
+    };
+    states[engine]["state"] == "running"
+}
+
 impl NodeRow {
+    fn apply_engine_health(&mut self) {
+        if let Some(states) = self.engine_states.take() {
+            self.online = engine_online(&self.protocol, &self.protocol_options, &states);
+        }
+    }
+
     pub fn connection_port(&self) -> i32 {
         self.relay_port.unwrap_or(self.port)
     }
 }
 pub async fn nodes(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     auth::admin(&s, &h, false).await?;
-    let mut rows:Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(n)-'private_key'-'ss_server_key')||jsonb_build_object('online_users',(SELECT count(*) FROM node_online WHERE node_id=n.id AND last_seen>now()-interval '15 seconds'),'has_private_key',n.private_key<>'','server_name',s.name,'server_enabled',s.enabled,'server_online',COALESCE(s.last_seen>now()-interval '30 seconds',false),'server_running',s.running,'plan_ids',COALESCE((SELECT jsonb_agg(plan_id ORDER BY plan_id) FROM node_plans WHERE node_id=n.id),'[]'::jsonb)) FROM nodes n JOIN servers s ON s.id=n.server_id WHERE NOT n.deleted ORDER BY n.sort_order,n.id").fetch_all(&s.db).await?;
+    let mut rows:Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(n)-'private_key'-'ss_server_key')||jsonb_build_object('online_users',(SELECT count(*) FROM node_online WHERE node_id=n.id AND last_seen>now()-interval '15 seconds'),'has_private_key',n.private_key<>'','server_name',s.name,'server_enabled',s.enabled,'server_online',COALESCE(s.last_seen>now()-interval '30 seconds',false),'server_running',s.running,'engine_states',CASE WHEN s.engine_report->>'revision'=s.desired_revision THEN s.engine_report->'states' END,'plan_ids',COALESCE((SELECT jsonb_agg(plan_id ORDER BY plan_id) FROM node_plans WHERE node_id=n.id),'[]'::jsonb)) FROM nodes n JOIN servers s ON s.id=n.server_id WHERE NOT n.deleted ORDER BY n.sort_order,n.id").fetch_all(&s.db).await?;
     for row in &mut rows {
         let protocol = row["protocol"].as_str().unwrap_or("").to_owned();
+        if let Some(states) = row
+            .as_object_mut()
+            .and_then(|o| o.remove("engine_states"))
+            .filter(Value::is_object)
+        {
+            row["server_running"] =
+                json!(engine_online(&protocol, &row["protocol_options"], &states));
+        }
         crate::node_options::redact(&protocol, &mut row["protocol_options"]);
         let schedule: astriva_protocol::rates::Schedule =
             serde_json::from_value(row["rate_schedule"].clone())
@@ -876,7 +901,11 @@ pub(crate) fn usable(g: &Value) -> bool {
                 .is_some_and(|t| t > Utc::now()))
 }
 async fn allowed_nodes(s: &App, plan: i64) -> Api<Vec<NodeRow>> {
-    Ok(sqlx::query_as("SELECT n.*, (s.running AND s.applied_revision=s.desired_revision AND s.last_seen>now()-interval '20 seconds') AS online FROM nodes n JOIN node_plans np ON np.node_id=n.id JOIN servers s ON s.id=n.server_id WHERE np.plan_id=$1 AND n.enabled AND NOT n.deleted AND s.enabled AND NOT s.deleted ORDER BY n.sort_order,n.id").bind(plan).fetch_all(&s.db).await?)
+    let mut nodes: Vec<NodeRow> = sqlx::query_as("SELECT n.*, (s.running AND s.applied_revision=s.desired_revision AND s.last_seen>now()-interval '20 seconds') AS online, CASE WHEN s.engine_report->>'revision'=s.desired_revision AND s.last_seen>now()-interval '20 seconds' THEN s.engine_report->'states' END AS engine_states FROM nodes n JOIN node_plans np ON np.node_id=n.id JOIN servers s ON s.id=n.server_id WHERE np.plan_id=$1 AND n.enabled AND NOT n.deleted AND s.enabled AND NOT s.deleted ORDER BY n.sort_order,n.id").bind(plan).fetch_all(&s.db).await?;
+    for node in &mut nodes {
+        node.apply_engine_health();
+    }
+    Ok(nodes)
 }
 pub async fn my_subscription(State(s): State<App>, h: HeaderMap) -> Api<Json<Value>> {
     let a = auth::require(&s, &h, false).await?;
@@ -917,8 +946,16 @@ pub async fn my_subscription(State(s): State<App>, h: HeaderMap) -> Api<Json<Val
         .bind(a.user.id)
         .fetch_one(&s.db)
         .await?;
+    let protection = if grant
+        .as_ref()
+        .is_some_and(|g| g["metered_rate"].as_i64().unwrap_or_default() > 0)
+    {
+        Some(crate::metered::summary(&s, a.user.id).await?)
+    } else {
+        None
+    };
     Ok(Json(
-        json!({"balance_cents":balance,"grant":grant,"nodes":nodes,"url":url,"plans":plans,"allow_rotate":crate::operations::load(&s).await?.allow_rotate,"private_doh":crate::private_doh::user_status(&s,a.user.id).await?}),
+        json!({"protection":protection,"balance_cents":balance,"grant":grant,"nodes":nodes,"url":url,"plans":plans,"allow_rotate":crate::operations::load(&s).await?.allow_rotate,"private_doh":crate::private_doh::user_status(&s,a.user.id).await?}),
     ))
 }
 pub async fn rotate_subscription(
@@ -1332,6 +1369,11 @@ pub(crate) async fn desired_inner(s: App, h: HeaderMap, id: i64) -> Api<Response
     sqlx::query("INSERT INTO node_grants(node_id,grant_id,multiplier_bps,server_id) SELECT x.node,x.grant_id,x.rate,$4 FROM unnest($1::bigint[],$2::bigint[],$3::int[]) AS x(node,grant_id,rate) WHERE NOT EXISTS(SELECT 1 FROM node_grants old WHERE old.node_id=x.node AND old.grant_id=x.grant_id AND old.multiplier_bps=x.rate AND old.server_id=$4) ON CONFLICT DO NOTHING").bind(&association_nodes).bind(&association_grants).bind(&association_rates).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     let app = s.clone();
+    let restarts: sqlx::types::Json<std::collections::BTreeMap<String, i64>> =
+        sqlx::query_scalar("SELECT engine_restarts FROM servers WHERE id=$1")
+            .bind(id)
+            .fetch_one(&s.db)
+            .await?;
     let doh_server: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM doh_targets WHERE server_id=$1)")
             .bind(id)
@@ -1409,10 +1451,11 @@ pub(crate) async fn desired_inner(s: App, h: HeaderMap, id: i64) -> Api<Response
             .min()
             .unwrap_or(i64::MAX);
         let revision = hex::encode(secrets::digest(
-            &serde_json::to_string(&(&wire, doh_server))
+            &serde_json::to_string(&(&wire, doh_server, &restarts.0))
                 .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "配置生成失败".into()))?,
         ));
         let bytes = serde_json::to_vec(&Desired {
+            engine_restarts: Some(restarts.0),
             doh_server,
             lease_seconds: 60,
             nodes: wire,
@@ -1484,6 +1527,16 @@ async fn heartbeat_traced(
     token: &[u8],
     trace: &crate::diagnostics::Trace,
 ) -> Api<Json<Value>> {
+    if b.engines.as_ref().is_some_and(|r| {
+        r.revision.len() > 64
+            || r.states.iter().any(|(name, status)| {
+                !matches!(name.as_str(), "sing-box" | "Xray")
+                    || status.message.len() > 512
+                    || status.restart < 0
+            })
+    }) {
+        return Err(bad("内核状态无效"));
+    }
     if b.usage.len() > 2000
         || b.error.len() > 2000
         || b.version.len() > 64
@@ -1618,7 +1671,18 @@ async fn heartbeat_traced(
             changes.push(json!({"run_id":run,"grant_id":gid,"node_id":nid,"user_id":user_id,"upload":up,"download":down,"delta_up":up-before_up,"delta_down":down-before_down,"billed_up":billed_up,"billed_down":billed_down}));
         }
         if !changes.is_empty() {
-            sqlx::query("WITH input AS (SELECT * FROM jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint,user_id bigint,upload bigint,download bigint,delta_up bigint,delta_down bigint,billed_up bigint,billed_down bigint)), charged AS (UPDATE grants g SET upload=g.upload+x.up,download=g.download+x.down,metered_last_usage=CASE WHEN g.metered_rate>0 AND NOT g.metered_paused THEN clock_timestamp() ELSE g.metered_last_usage END FROM (SELECT grant_id,sum(billed_up)::bigint up,sum(billed_down)::bigint down FROM input GROUP BY grant_id) x WHERE g.id=x.grant_id AND g.id=ANY($3::bigint[]) AND (x.up>0 OR x.down>0) RETURNING g.id), daily AS (INSERT INTO daily_usage(day,user_id,node_id,upload,download,billed_upload,billed_download) SELECT (now() AT TIME ZONE 'Asia/Hong_Kong')::date,user_id,node_id,sum(delta_up),sum(delta_down),sum(billed_up),sum(billed_down) FROM input WHERE delta_up>0 OR delta_down>0 GROUP BY user_id,node_id ORDER BY user_id,node_id ON CONFLICT(day,user_id,node_id) DO UPDATE SET upload=daily_usage.upload+EXCLUDED.upload,download=daily_usage.download+EXCLUDED.download,billed_upload=daily_usage.billed_upload+EXCLUDED.billed_upload,billed_download=daily_usage.billed_download+EXCLUDED.billed_download RETURNING user_id) UPDATE usage_cursors c SET upload=x.upload,download=x.download,updated_at=now() FROM input x WHERE c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id").bind(json!(changes)).bind(id).bind(&ids).execute(&mut *tx).await?;
+            // Use one day boundary for flushing, weighing and posting this report.
+            let received: chrono::DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+                .fetch_one(&mut *tx)
+                .await?;
+            if !metered_users.is_empty() {
+                sqlx::query("SELECT settle_metered_wallet(u,true) FROM unnest($1::bigint[]) x(u)
+                    WHERE EXISTS (SELECT 1 FROM metered_unsettled_usage old
+                      WHERE old.user_id=u AND old.metered_last_usage<date_trunc('day',$2::timestamptz,'Asia/Hong_Kong'))
+                    ORDER BY u").bind(metered_users.iter().copied().collect::<Vec<_>>()).bind(received)
+                    .execute(&mut *tx).await?;
+            }
+            sqlx::query("WITH input AS (SELECT * FROM jsonb_to_recordset($1) AS x(run_id uuid,grant_id bigint,node_id bigint,user_id bigint,upload bigint,download bigint,delta_up bigint,delta_down bigint,billed_up bigint,billed_down bigint)), charged AS (UPDATE grants g SET upload=g.upload+x.up,download=g.download+x.down,metered_last_usage=CASE WHEN g.metered_rate>0 AND NOT g.metered_paused THEN $4::timestamptz ELSE g.metered_last_usage END FROM (SELECT grant_id,sum(billed_up)::bigint up,sum(billed_down)::bigint down FROM input GROUP BY grant_id) x WHERE g.id=x.grant_id AND g.id=ANY($3::bigint[]) AND (x.up>0 OR x.down>0) RETURNING g.id), daily AS (INSERT INTO daily_usage(day,user_id,node_id,upload,download,billed_upload,billed_download) SELECT ($4::timestamptz AT TIME ZONE 'Asia/Hong_Kong')::date,user_id,node_id,sum(delta_up),sum(delta_down),sum(billed_up),sum(billed_down) FROM input WHERE delta_up>0 OR delta_down>0 GROUP BY user_id,node_id ORDER BY user_id,node_id ON CONFLICT(day,user_id,node_id) DO UPDATE SET upload=daily_usage.upload+EXCLUDED.upload,download=daily_usage.download+EXCLUDED.download,billed_upload=daily_usage.billed_upload+EXCLUDED.billed_upload,billed_download=daily_usage.billed_download+EXCLUDED.billed_download RETURNING user_id) UPDATE usage_cursors c SET upload=x.upload,download=x.download,updated_at=now() FROM input x WHERE c.server_id=$2 AND c.run_id=x.run_id AND c.grant_id=x.grant_id AND c.node_id=x.node_id").bind(json!(changes)).bind(id).bind(&ids).bind(received).execute(&mut *tx).await?;
             if !metered_users.is_empty() {
                 sqlx::query("SELECT settle_metered_wallet(uid,false) FROM unnest($1::bigint[]) AS ids(uid) ORDER BY uid")
                 .bind(metered_users.into_iter().collect::<Vec<_>>())
@@ -1634,7 +1698,7 @@ async fn heartbeat_traced(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE servers SET last_seen=now(),agent_version=$1,core_version=$2,applied_revision=$3,running=$4,last_error=$5,network_tuning=COALESCE($7,network_tuning),xray_version=$8,report_queue=$9,doh_capable=$10 WHERE id=$6").bind(b.version).bind(b.core_version).bind(b.revision).bind(b.running).bind(b.error).bind(id).bind(b.network_tuning.map(sqlx::types::Json)).bind(b.xray_version).bind(b.report_queue.map(sqlx::types::Json)).bind(b.doh_capable).execute(&mut *tx).await?;
+    sqlx::query("UPDATE servers SET last_seen=now(),agent_version=$1,core_version=$2,applied_revision=$3,running=$4,last_error=$5,network_tuning=COALESCE($7,network_tuning),xray_version=$8,report_queue=$9,doh_capable=$10,engine_report=$11 WHERE id=$6").bind(b.version).bind(b.core_version).bind(b.revision).bind(b.running).bind(b.error).bind(id).bind(b.network_tuning.map(sqlx::types::Json)).bind(b.xray_version).bind(b.report_queue.map(sqlx::types::Json)).bind(b.doh_capable).bind(b.engines.map(sqlx::types::Json)).execute(&mut *tx).await?;
     drop(sql_timer);
     let _commit = trace.phase(crate::diagnostics::Phase::Commit);
     tx.commit().await?;

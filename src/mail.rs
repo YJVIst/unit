@@ -206,7 +206,7 @@ pub async fn preview(
         &site,
         &b.subject,
         &b.body,
-        json!({"cycle":"月付","amount":"¥20.00","balance":"¥80.00","order":"YJ202610280001","name":"示例用户","code":"268915","purpose":"验证邮箱","message":"感谢您的支持。站点服务运行正常，如需帮助，欢迎提交工单。","plan":"标准套餐","expires":"2026-12-31 23:59 HKT (UTC+8)","time":"2026-10-27 10:00 HKT (UTC+8)","ip":"192.0.2.10","ticket_id":"123","ticket_subject":"订阅使用咨询","reply":"您好，已收到您的问题。请在客户端更新订阅后重试，如果仍有问题，请继续在此工单中回复。"}),
+        json!({"cycle":"月付","amount":"¥20.00","balance":"¥80.00","threshold":"¥100.00","order":"YJ202610280001","name":"示例用户","code":"268915","purpose":"验证邮箱","message":"感谢您的支持。站点服务运行正常，如需帮助，欢迎提交工单。","plan":"标准套餐","expires":"2026-12-31 23:59 HKT (UTC+8)","time":"2026-10-27 10:00 HKT (UTC+8)","ip":"192.0.2.10","ticket_id":"123","ticket_subject":"订阅使用咨询","reply":"您好，已收到您的问题。请在客户端更新订阅后重试，如果仍有问题，请继续在此工单中回复。"}),
     );
     Ok(Json(
         json!({"subject":r.subject,"text":r.body,"html":r.html}),
@@ -458,6 +458,40 @@ pub async fn tick(s: &App) -> Api<()> {
     // A crash after the last claim must produce a visible terminal state.
     sqlx::query("UPDATE mail_jobs SET status='failed',last_error='投递次数已用尽；上次投递结果未确认，请核对收件情况后重试' WHERE status IN('pending','sending') AND attempts>=5 AND next_at<=now()")
         .execute(&s.db).await?;
+    // Check the spendable balance, including unposted cents. The notification
+    // and its daily dedupe marker must commit together, even with two workers.
+    let alerts = sqlx::query(
+        "SELECT l.user_id,l.alert_cents,l.version,u.email,u.name,available_balance(u) AS balance,
+        metered_today()::text AS day FROM metered_limits l JOIN users u ON u.id=l.user_id
+        JOIN grants g ON g.user_id=u.id AND g.enabled JOIN plans p ON p.id=g.plan_id
+        WHERE l.alert_cents>0 AND l.alert_day IS DISTINCT FROM metered_today() AND u.enabled
+        AND NOT u.subscription_frozen AND g.metered_rate>0 AND g.expires_at>now() AND p.enabled
+        AND available_balance(u)<=l.alert_cents ORDER BY l.user_id LIMIT 128",
+    )
+    .fetch_all(&s.db)
+    .await?;
+    for row in alerts {
+        let uid: i64 = row.get("user_id");
+        let day: &str = row.get("day");
+        let mut tx = s.db.begin().await?;
+        let marked=sqlx::query("UPDATE metered_limits SET alert_day=metered_today() WHERE user_id=$1
+             AND version=$2 AND alert_day IS DISTINCT FROM metered_today() AND metered_today()::text=$3")
+             .bind(uid).bind(row.get::<i64,_>("version")).bind(day).execute(&mut *tx).await?.rows_affected();
+        if marked > 0 {
+            let money = |n: i64| format!("¥{}.{:02}", n / 100, n % 100);
+            queue_transaction(
+                s,
+                &mut tx,
+                row.get("email"),
+                "metered_low",
+                json!({"name":row.get::<String,_>("name"),"balance":money(row.get("balance")),
+                  "threshold":money(row.get("alert_cents"))}),
+                &format!("metered-low-{uid}-{day}"),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+    }
     let rows=sqlx::query("SELECT g.*,u.email,u.name,p.name AS plan_name FROM grants g JOIN users u ON u.id=g.user_id JOIN plans p ON p.id=g.plan_id WHERE g.enabled AND u.enabled AND p.enabled AND g.expires_at>now() AND g.metered_rate=0 AND (g.expires_at<now()+interval '3 days' OR g.upload+g.download>=g.quota_bytes*0.8)").fetch_all(&s.db).await?;
     for g in rows {
         let expiry: chrono::DateTime<chrono::Utc> = g.get("expires_at");

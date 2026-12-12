@@ -3414,3 +3414,94 @@ progress {
 
 .recaptcha-checkbox { width: fit-content; max-width: 100%; margin-inline: auto; }
 .recaptcha-invisible { height: 0; overflow: hidden; visibility: hidden; }
+
+.metered-protection,
+.metered-settings,
+.engine-list {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.metered-protection p,
+.metered-settings p,
+.metered-stats small,
+.engine-list small {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.metered-heading,
+.metered-heading h2,
+.engine-list > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.metered-heading,
+.engine-list > div {
+  justify-content: space-between;
+}
+.metered-heading h2 svg {
+  color: var(--support);
+}
+.metered-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.metered-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.metered-stats strong {
+  font-size: clamp(17px, 1.55vw, 23px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.metered-stats progress {
+  width: 100%;
+  accent-color: var(--support);
+  height: 7px;
+}
+.engine-list {
+  gap: 8px;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.engine-list > div {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  row-gap: 4px;
+}
+.engine-list b {
+  margin-right: auto;
+}
+.engine-list small {
+  flex-basis: 100%;
+  color: var(--danger);
+}
+.engine-list button {
+  min-height: 36px;
+}
+@media (max-width: 900px) {
+  .metered-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 380px) {
+  .metered-heading {
+    gap: 6px;
+  }
+  .metered-stats {
+    gap: 12px;
+  }
+}

@@ -527,6 +527,7 @@ async fn run() -> Result<()> {
                     for result in [
                         billing::expire(&jobs).await,
                         metered::settle_idle(&jobs).await,
+                        metered::refresh(&jobs).await,
                         auto_renewal::run(&jobs).await,
                         operations::reset_due(&jobs).await,
                         operations::close_unanswered(&jobs).await,
@@ -847,6 +848,10 @@ async fn run() -> Result<()> {
                 )
                 .route("/install/{ticket}/{file}", get(provision::download_install))
                 .route("/api/admin/servers/{id}/failover", post(servers::failover))
+                .route(
+                    "/api/admin/servers/{id}/restart-engine",
+                    post(servers::restart_engine),
+                )
                 .route("/api/admin/server-retirements", get(servers::retirements))
                 .route("/api/agent/retirement", get(servers::retirement))
                 .route(
@@ -950,6 +955,10 @@ async fn run() -> Result<()> {
                 .route("/api/agent/devices", post(devices::sync))
                 .route("/api/agent/device-admit", post(devices::admission))
                 .route("/api/subscription/metered", post(metered::select))
+                .route(
+                    "/api/subscription/metered/limits",
+                    post(metered::save_limits),
+                )
                 .route("/api/subscription", get(network::my_subscription))
                 .route(
                     "/api/subscription/rotate",

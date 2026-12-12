@@ -9,8 +9,9 @@ b=module('bootstrap','node-bootstrap.py');m=module('maintenance','maintenance.py
 seen=[]
 def remote(url,limit,path=None):
  seen.append(url)
- return json.dumps({'tag_name':'v0.10.3','assets':[],'html_url':url,'published_at':'now'}).encode()
+ return json.dumps({'tag_name':'v0.10.3','assets':[{'name':'components.json'}],'html_url':url,'published_at':'now'}).encode()
 m.remote=remote
+m.asset_remote=lambda asset,limit:json.dumps({"version":"v0.10.3","edition":"community"}).encode()
 m.release(node=True);m.release();m.release(node=True)
 assert len(seen)==2 and 'Astriva-node/releases/latest' in seen[0] and 'Astriva/releases/latest' in seen[1]
 assert 'astriva-agent' not in (root/'deploy/package-release.py').read_text()

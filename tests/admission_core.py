@@ -66,7 +66,7 @@ try:
  assert request('transient',not baseline)==(1 if baseline else 2)
  assert request('allow',True)==1
  if baseline:
-  assert 'Astriva device admission denied' in (root/'client.log').read_text()
+  assert 'device admission denied' in (root/'client.log').read_text()
   print('REPRODUCED: a single temporary HTTPS 503 causes remote:Astriva device admission denied on an otherwise working AnyTLS session',flush=True)
  else:
   assert request('disconnect',True)==2
@@ -78,7 +78,7 @@ try:
   for mode in ['deny','revoked','unauthorized','malformed']:assert request(mode,False)==1,mode
   assert request('outage',False)==2
   assert request('allow',True)==1
-  log=(root/'client.log').read_text()+(root/'node.log').read_text();assert 'Astriva device admission unavailable' in log and 'Astriva device admission denied' in log
+  log=(root/'client.log').read_text()+(root/'node.log').read_text();assert 'device admission unavailable' in log and 'device admission denied' in log
   assert token not in log and password not in log
   print('PASS real proxy streams: transient failure retries once, explicit denial/auth failure/malformed response fail closed, persistent outage stays blocked, recovery succeeds, and diagnostics contain no secrets',flush=True)
  print('Artifacts:',root,flush=True)

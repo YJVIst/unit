@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "astriva"
-version = "0.24.14"
+version = "0.24.15"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "astriva-agent"
-version = "0.13.16"
+version = "0.13.18"
 dependencies = [
  "anyhow",
  "astriva-doh",
@@ -2597,6 +2597,7 @@ dependencies = [
  "pin-project-lite",
  "quinn",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "serde",
  "serde_json",

@@ -348,84 +348,67 @@ impl Runtime {
     }
 }
 
-pub async fn devices(
-    sb: Option<String>,
-    xr: Option<PathBuf>,
-    transport: channel::Transport,
-) -> Result<()> {
-    let mut sources = vec![];
-    if let Some(secret) = sb {
-        sources.push((
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(3))
-                .no_proxy()
-                .build()?,
-            "http://127.0.0.1:19092".to_owned(),
-            secret,
-        ));
-    }
-    if let Some(path) = xr {
-        sources.push((
-            reqwest::Client::builder()
-                .unix_socket(path)
-                .timeout(Duration::from_secs(3))
-                .no_proxy()
-                .build()?,
-            "http://localhost".to_owned(),
+pub async fn devices(source: engines::DeviceSource, transport: channel::Transport) -> Result<()> {
+    let builder = reqwest::Client::builder()
+        // These endpoints are HTTP on a local socket. Avoid reloading the system
+        // trust store for every child on every device sampling tick.
+        .tls_built_in_root_certs(false)
+        .timeout(Duration::from_secs(3))
+        .no_proxy();
+    let (client, url, secret) = match source {
+        engines::DeviceSource::Http(secret) => (builder.build()?, "http://127.0.0.1:19092", secret),
+        engines::DeviceSource::Socket(path) => (
+            builder.unix_socket(path).build()?,
+            "http://localhost",
             String::new(),
-        ));
-    }
-    let mut snapshots = vec![];
+        ),
+    };
     let mut devices = std::collections::BTreeSet::new();
-    for (client, url, secret) in &sources {
-        let value: Value = client
-            .get(format!("{url}/connections"))
-            .bearer_auth(secret)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let connections = value["connections"]
-            .as_array()
-            .context("invalid device snapshot")?
-            .clone();
-        for v in &connections {
-            if let Some((g, n, _)) = v["metadata"]["user"].as_str().and_then(stats_identity)
-                && let Some(ip) = v["metadata"]["sourceIP"].as_str()
-            {
-                devices.insert((g, n, ip.to_string()));
-            }
+    let value: Value = client
+        .get(format!("{url}/connections"))
+        .bearer_auth(&secret)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let connections = value["connections"]
+        .as_array()
+        .context("invalid device snapshot")?
+        .clone();
+    for v in &connections {
+        if let Some((g, n, _)) = v["metadata"]["user"].as_str().and_then(stats_identity)
+            && let Some(ip) = v["metadata"]["sourceIP"].as_str()
+        {
+            devices.insert((g, n, ip.to_string()));
         }
-        snapshots.push(connections);
     }
+
     let report = json!({"devices":devices.iter().map(|(g,n,ip)|json!({"grant_id":g,"node_id":n,"ip":ip})).collect::<Vec<_>>()});
     if let Ok((200, response)) = transport.request("devices", report).await
         && let Some(denied) = response["denied"].as_array()
     {
-        for ((client, url, secret), connections) in sources.iter().zip(snapshots) {
-            for v in connections {
-                if denied.iter().any(|d| {
-                    v["metadata"]["user"]
-                        .as_str()
-                        .and_then(stats_identity)
-                        .is_some_and(|(g, _, _)| Some(g) == d["grant_id"].as_i64())
-                        && d["ip"] == v["metadata"]["sourceIP"]
-                }) {
-                    let id = v["id"].as_str().context("missing connection ID")?;
-                    ensure!(
-                        !id.is_empty()
-                            && id.len() <= 64
-                            && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
-                        "invalid connection ID"
-                    );
-                    client
-                        .delete(format!("{url}/connections/{id}"))
-                        .bearer_auth(secret)
-                        .send()
-                        .await?
-                        .error_for_status()?;
-                }
+        for v in connections {
+            if denied.iter().any(|d| {
+                v["metadata"]["user"]
+                    .as_str()
+                    .and_then(stats_identity)
+                    .is_some_and(|(g, _, _)| Some(g) == d["grant_id"].as_i64())
+                    && d["ip"] == v["metadata"]["sourceIP"]
+            }) {
+                let id = v["id"].as_str().context("missing connection ID")?;
+                ensure!(
+                    !id.is_empty()
+                        && id.len() <= 64
+                        && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
+                    "invalid connection ID"
+                );
+                client
+                    .delete(format!("{url}/connections/{id}"))
+                    .bearer_auth(&secret)
+                    .send()
+                    .await?
+                    .error_for_status()?;
             }
         }
     }

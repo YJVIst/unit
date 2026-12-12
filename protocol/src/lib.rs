@@ -17,6 +17,9 @@ pub struct AgentConfig {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Desired {
+    // Presence negotiates health reports with older controllers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_restarts: Option<std::collections::BTreeMap<String, i64>>,
     #[serde(default)]
     pub doh_server: bool,
     pub lease_seconds: u64,
@@ -88,6 +91,8 @@ pub struct Usage {
 // are still validated before a heartbeat can update server or accounting state.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Heartbeat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engines: Option<EngineReport>,
     #[serde(default)]
     pub doh_capable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +111,30 @@ pub struct Heartbeat {
     pub usage: Vec<Usage>,
     #[serde(default)]
     pub timestamp: i64,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineReport {
+    pub revision: String,
+    pub states: std::collections::BTreeMap<String, EngineStatus>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineStatus {
+    pub state: EngineState,
+    pub message: String,
+    pub restart: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineState {
+    Running,
+    Idle,
+    Waiting,
+    Failed,
 }
 
 pub fn default_protocol() -> String {

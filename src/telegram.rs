@@ -257,6 +257,11 @@ fn mail_text(kind: &str, v: &Value) -> Option<String> {
             get("plan"),
             get("expires")
         ),
+        "metered_low" => format!(
+            "按量套餐余额提醒\n可用余额 {}，已达到您设置的 {} 提醒线。余额用尽后节点将暂停。",
+            get("balance"),
+            get("threshold")
+        ),
         "traffic" => format!("流量提醒\n套餐「{}」本期流量已使用至少 80%。", get("plan")),
         "auto_renew_success" => format!(
             "自动续费成功\n套餐：{}\n周期：{}\n扣款：{}\n账户余额：{}\n新的到期时间：{}\n订单号：{}",

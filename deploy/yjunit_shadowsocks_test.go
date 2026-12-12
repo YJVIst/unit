@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -20,11 +21,11 @@ import (
 	N "github.com/sagernet/sing/common/network"
 )
 
-type ssTestHandler struct{ user chan int }
+type ssTestHandler struct{ user chan multiUser }
 
 func (h *ssTestHandler) NewConnection(ctx context.Context, c net.Conn, _ M.Metadata) error {
 	defer c.Close()
-	id, ok := auth.UserFromContext[int](ctx)
+	id, ok := auth.UserFromContext[multiUser](ctx)
 	if !ok {
 		return errYJunitSS
 	}
@@ -53,7 +54,7 @@ func (c *ssCapture) Write(p []byte) (int, error) {
 	c.mu.Unlock()
 	return c.Conn.Write(p)
 }
-func ssExchange(t *testing.T, s SS.MultiService[int], method, password string, httpMode bool, want int) []byte {
+func ssExchange(t *testing.T, s SS.MultiService[multiUser], method, password string, httpMode bool, want int) []byte {
 	t.Helper()
 	server, client := net.Pipe()
 	defer server.Close()
@@ -111,21 +112,21 @@ func TestYJunitSS2022MultiUserAndHTTP(t *testing.T) {
 				}
 				serverKey := make([]byte, size)
 				rand.Read(serverKey)
-				handler := &ssTestHandler{user: make(chan int, 2)}
-				var service SS.MultiService[int]
+				handler := &ssTestHandler{user: make(chan multiUser, 2)}
+				var service SS.MultiService[multiUser]
 				var err error
 				if strings.Contains(method, "chacha") {
 					service = &yjunitChaCha{handler: handler, timeout: 60}
 				} else {
-					service, err = S22.NewMultiService[int](method, serverKey, 60, handler, nil)
+					service, err = S22.NewMultiService[multiUser](method, serverKey, 60, handler, nil)
 					if err != nil {
 						t.Fatal(err)
 					}
 				}
 				keys := make([][]byte, 1000)
-				ids := make([]int, 1000)
+				ids := make([]multiUser, 1000)
 				for i := range ids {
-					ids[i] = i
+					ids[i] = multiUser{index: i, name: fmt.Sprint("grant-", i)}
 					keys[i] = make([]byte, size)
 					rand.Read(keys[i])
 				}
@@ -138,7 +139,7 @@ func TestYJunitSS2022MultiUserAndHTTP(t *testing.T) {
 						password = base64.StdEncoding.EncodeToString(serverKey) + ":" + password
 					}
 					ssExchange(t, service, method, password, httpMode, i)
-					if got := <-handler.user; got != i {
+					if got := <-handler.user; got != ids[i] {
 						t.Fatal("wrong accounting identity", got, i)
 					}
 				}
@@ -149,9 +150,9 @@ func TestYJunitSS2022MultiUserAndHTTP(t *testing.T) {
 func TestYJunitChaChaRejectAndReplay(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
-	handler := &ssTestHandler{user: make(chan int, 1)}
+	handler := &ssTestHandler{user: make(chan multiUser, 1)}
 	service := &yjunitChaCha{handler: handler, timeout: 60}
-	service.UpdateUsers([]int{42}, [][]byte{key})
+	service.UpdateUsers([]multiUser{{index: 42, name: "grant-42"}}, [][]byte{key})
 	wire := ssExchange(t, service, "2022-blake3-chacha20-poly1305", base64.StdEncoding.EncodeToString(key), false, 42)
 	<-handler.user
 	reject := func(raw []byte) {

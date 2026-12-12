@@ -74,7 +74,23 @@ function Confirm({
     </Modal>
   );
 }
+type EngineStatus = {
+  state: "running" | "idle" | "failed" | "waiting";
+  message: string;
+  restart: number;
+};
+const engineLabels = {
+  running: "运行中",
+  idle: "空闲",
+  failed: "故障重试中",
+  waiting: "等待就绪",
+};
 type ServerData = {
+  engine_report?: {
+    revision: string;
+    states: Record<string, EngineStatus>;
+  } | null;
+  engine_restarts?: Record<string, number>;
   enable_bbr: boolean;
   network_tuning?: {
     status?: string;
@@ -162,6 +178,7 @@ type Node = {
 type Grant = {
   metered_rate: number;
   metered_paused: boolean;
+  metered_limit?: "daily" | "monthly" | "";
   plan_id: number;
   prices: Record<string, number>;
   next_reset_at: string;
@@ -344,7 +361,16 @@ const flagCodes = new Set(countryCodes);
 const countryNames = new Intl.DisplayNames(["zh-CN"], { type: "region" });
 function ServerCountryIcon({ code }: { code?: string }) {
   if (!code || !flagCodes.has(code)) {
-    return <span className="metric-icon blue" role="img" aria-label="国家未知" title="国家未知"><Server size={22} /></span>;
+    return (
+      <span
+        className="metric-icon blue"
+        role="img"
+        aria-label="国家未知"
+        title="国家未知"
+      >
+        <Server size={22} />
+      </span>
+    );
   }
   const name = countryNames.of(code) || code;
   return (
@@ -415,6 +441,12 @@ export function ServersPage() {
 
       <div className="server-grid">
         {filtered.slice((page - 1) * size, page * size).map((s) => {
+          const states = Object.entries(s.engine_report?.states ?? {});
+          const partial =
+            states.some(([, e]) => e.state === "running") &&
+            states.some(
+              ([, e]) => e.state === "failed" || e.state === "waiting",
+            );
           const online =
             !!s.last_seen &&
             Date.now() - new Date(s.last_seen).getTime() < 30000;
@@ -487,13 +519,29 @@ export function ServersPage() {
                     {s.desired_revision &&
                     s.desired_revision === s.applied_revision
                       ? "已同步"
-                      : "等待同步"}
+                      : partial &&
+                          online &&
+                          s.engine_report?.revision === s.desired_revision
+                        ? "部分同步"
+                        : "等待同步"}
                   </b>
                 </div>
                 <div>
                   <span>内核运行</span>
                   <b>
-                    {s.enabled && s.running && online ? "运行中" : "未运行"}
+                    {s.enabled && online
+                      ? partial
+                        ? "部分运行"
+                        : states.length
+                          ? states.some(([, e]) => e.state === "running")
+                            ? "运行中"
+                            : states.every(([, e]) => e.state === "idle")
+                              ? "空闲"
+                              : "未运行"
+                          : s.running
+                            ? "运行中"
+                            : "未运行"
+                      : "未运行"}
                   </b>
                 </div>
                 <div>
@@ -512,7 +560,75 @@ export function ServersPage() {
               {s.deploy_state === "installing" && (
                 <div className="info-inline">正在安装，请等待被控连接…</div>
               )}
-              <Message text={s.deploy_error || s.last_error} />
+              {states.length > 0 && (
+                <div className="engine-list">
+                  {states.map(([name, status]) => {
+                    const pending =
+                      (s.engine_restarts?.[name] ?? 0) !== status.restart;
+                    const live = online && s.enabled;
+                    return (
+                      <div key={name}>
+                        <b>{name}</b>
+                        <span
+                          className={
+                            "badge " +
+                            (!live
+                              ? "neutral"
+                              : status.state === "running"
+                                ? "green"
+                                : status.state === "failed"
+                                  ? "red"
+                                  : status.state === "waiting"
+                                    ? "amber"
+                                    : "neutral")
+                          }
+                        >
+                          {!live
+                            ? "离线"
+                            : pending
+                              ? "重启中"
+                              : engineLabels[status.state]}
+                        </span>
+                        <button
+                          className="text-button"
+                          disabled={!live || pending || status.state === "idle"}
+                          aria-label={"重启 " + name}
+                          onClick={() =>
+                            setConfirm({
+                              title: "重启 " + name,
+                              text:
+                                "将中断「" +
+                                s.name +
+                                "」上 " +
+                                name +
+                                " 的连接，其他内核继续运行。",
+                              run: () =>
+                                api(
+                                  "/admin/servers/" + s.id + "/restart-engine",
+                                  "POST",
+                                  { engine: name, restart: status.restart },
+                                ),
+                            })
+                          }
+                        >
+                          重启
+                        </button>
+                        {status.message && <small>{status.message}</small>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <Message
+                text={
+                  s.deploy_error ||
+                  (states.some(
+                    ([, e]) => e.message && s.last_error?.includes(e.message),
+                  )
+                    ? ""
+                    : s.last_error)
+                }
+              />
 
               <div className="server-actions">
                 <button
@@ -2167,7 +2283,11 @@ const grantState = (g: Grant) =>
         ? "已过期"
         : g.metered_rate
           ? g.metered_paused
-            ? "余额不足，已暂停"
+            ? g.metered_limit === "monthly"
+              ? "达到月上限，已暂停"
+              : g.metered_limit === "daily"
+                ? "达到日上限，已暂停"
+                : "余额不足，已暂停"
             : "使用中"
           : g.upload + g.download >= g.quota_bytes
             ? "流量用尽"

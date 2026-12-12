@@ -2051,6 +2051,7 @@ export function MailTemplates() {
     notice: "站点通知",
     expiry: "到期提醒",
     traffic: "流量提醒",
+    metered_low: "按量套餐余额提醒",
     login: "登录提醒",
     ticket_reply: "工单回复通知",
     auto_renew_success: "自动续费成功",
